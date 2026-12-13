@@ -21,7 +21,7 @@ This platform allows users to buy and sell gaming accounts easily and securely.
 
 1. Clone the repository:
    ```bash
-   git clone https://github.com/your-username/net-account-seller.git
+   git clone https://github.com/netzkompulsmos/4kecommerce.git
 
    
 ## Move into the project folder:
