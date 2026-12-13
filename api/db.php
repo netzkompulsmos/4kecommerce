@@ -94,6 +94,93 @@ if (!function_exists('applicationTableExists')) {
     }
 }
 
+if (!function_exists('ensureAccountLoginHistorySchema')) {
+    function ensureAccountLoginHistorySchema(mysqli $connection): bool
+    {
+        $loginHistoryTable = "CREATE TABLE IF NOT EXISTS account_login_history (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            account_id INT NOT NULL,
+            login_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            ip_address VARCHAR(45) NULL DEFAULT NULL,
+            user_agent VARCHAR(512) NOT NULL DEFAULT '',
+            login_method VARCHAR(32) NOT NULL DEFAULT 'google',
+            PRIMARY KEY (id),
+            KEY idx_account_login_history_account_time (account_id, login_at),
+            KEY idx_account_login_history_time (login_at),
+            CONSTRAINT fk_account_login_history_account FOREIGN KEY (account_id) REFERENCES account (id) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci";
+        if (!$connection->query($loginHistoryTable)) {
+            error_log('Could not create account login history table: ' . $connection->error);
+            return false;
+        }
+
+        return true;
+    }
+}
+
+if (!function_exists('ensureAccountSessionTrackingSchema')) {
+    function ensureAccountSessionTrackingSchema(mysqli $connection): bool
+    {
+        $columns = [
+            'ip_address' => "ALTER TABLE account_sessions ADD COLUMN ip_address VARCHAR(45) NULL DEFAULT NULL AFTER session_token",
+            'user_agent' => "ALTER TABLE account_sessions ADD COLUMN user_agent VARCHAR(255) NOT NULL DEFAULT '' AFTER ip_address",
+        ];
+
+        foreach ($columns as $column => $migration) {
+            $result = $connection->query("SHOW COLUMNS FROM account_sessions LIKE '" . $column . "'");
+            if (!$result) {
+                error_log('Could not inspect account session tracking schema: ' . $connection->error);
+                return false;
+            }
+            if ($result->num_rows > 0) {
+                continue;
+            }
+            if (!$connection->query($migration)) {
+                error_log('Could not add account session tracking column ' . $column . ': ' . $connection->error);
+                return false;
+            }
+        }
+
+        return true;
+    }
+}
+
+if (!function_exists('ensureAccountProfileSchema')) {
+    function ensureAccountProfileSchema(mysqli $connection): bool
+    {
+        $columns = [
+            'phone_number' => "ALTER TABLE account ADD COLUMN phone_number VARCHAR(32) NULL DEFAULT NULL AFTER bio",
+            'sex' => "ALTER TABLE account ADD COLUMN sex VARCHAR(16) NULL DEFAULT NULL AFTER phone_number",
+            'address' => "ALTER TABLE account ADD COLUMN address VARCHAR(300) NULL DEFAULT NULL AFTER sex",
+            'facebook_url' => "ALTER TABLE account ADD COLUMN facebook_url VARCHAR(255) NULL DEFAULT NULL AFTER address",
+            'tiktok_url' => "ALTER TABLE account ADD COLUMN tiktok_url VARCHAR(255) NULL DEFAULT NULL AFTER facebook_url",
+            'local_avatar' => "ALTER TABLE account ADD COLUMN local_avatar VARCHAR(255) NULL DEFAULT NULL AFTER tiktok_url",
+            'date_of_birth' => "ALTER TABLE account ADD COLUMN date_of_birth DATE NULL DEFAULT NULL AFTER sex",
+            'cover_photo' => "ALTER TABLE account ADD COLUMN cover_photo VARCHAR(255) NULL DEFAULT NULL AFTER local_avatar",
+            'telegram_url' => "ALTER TABLE account ADD COLUMN telegram_url VARCHAR(255) NULL DEFAULT NULL AFTER tiktok_url",
+            'instagram_url' => "ALTER TABLE account ADD COLUMN instagram_url VARCHAR(255) NULL DEFAULT NULL AFTER telegram_url",
+            'youtube_url' => "ALTER TABLE account ADD COLUMN youtube_url VARCHAR(255) NULL DEFAULT NULL AFTER instagram_url",
+        ];
+
+        foreach ($columns as $column => $migration) {
+            $result = $connection->query("SHOW COLUMNS FROM account LIKE '" . $column . "'");
+            if (!$result) {
+                error_log('Could not inspect account profile schema: ' . $connection->error);
+                return false;
+            }
+            if ($result->num_rows > 0) {
+                continue;
+            }
+            if (!$connection->query($migration)) {
+                error_log('Could not add account profile column ' . $column . ': ' . $connection->error);
+                return false;
+            }
+        }
+
+        return true;
+    }
+}
+
 if (!$conn->query("SET time_zone = '+07:00'")) {
     error_log('Could not set the application database time zone: ' . $conn->error);
     die('Could not initialize the application database time zone.');
@@ -133,6 +220,7 @@ if (!function_exists('ensureSalesAnalyticsSchema')) {
 
         $salesTable = "CREATE TABLE IF NOT EXISTS sales_orders (
             id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            account_id INT NULL DEFAULT NULL,
             product_id INT NULL,
             product_name VARCHAR(255) NOT NULL,
             customer_name VARCHAR(100) NOT NULL,
@@ -146,11 +234,80 @@ if (!function_exists('ensureSalesAnalyticsSchema')) {
             created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
             PRIMARY KEY (id),
             KEY idx_sales_created_at (created_at),
-            KEY idx_sales_product_id (product_id)
+            KEY idx_sales_product_id (product_id),
+            KEY idx_sales_account_created (account_id, created_at)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci";
         if (!applicationTableExists($connection, 'sales_orders') && !$connection->query($salesTable)) {
             error_log('Could not create sales history table: ' . $connection->error);
             return false;
+        }
+
+        $accountColumn = $connection->query("SHOW COLUMNS FROM sales_orders LIKE 'account_id'");
+        if (!$accountColumn) {
+            error_log('Could not check sales order account schema: ' . $connection->error);
+            return false;
+        }
+        if ($accountColumn->num_rows === 0 && !$connection->query('ALTER TABLE sales_orders ADD account_id INT NULL DEFAULT NULL AFTER id')) {
+            if ($connection->errno !== 1060) {
+                error_log('Could not add sales order account column: ' . $connection->error);
+                return false;
+            }
+            $accountColumn = $connection->query("SHOW COLUMNS FROM sales_orders LIKE 'account_id'");
+            if (!$accountColumn || $accountColumn->num_rows === 0) {
+                error_log('Sales order account column creation raced with another schema update.');
+                return false;
+            }
+        }
+
+        $accountIndex = $connection->query("SHOW INDEX FROM sales_orders WHERE Key_name = 'idx_sales_account_created'");
+        if (!$accountIndex) {
+            error_log('Could not check sales order account index: ' . $connection->error);
+            return false;
+        }
+        if ($accountIndex->num_rows === 0 && !$connection->query('ALTER TABLE sales_orders ADD INDEX idx_sales_account_created (account_id, created_at)')) {
+            if ($connection->errno !== 1061) {
+                error_log('Could not add sales order account index: ' . $connection->error);
+                return false;
+            }
+            $accountIndex = $connection->query("SHOW INDEX FROM sales_orders WHERE Key_name = 'idx_sales_account_created'");
+            if (!$accountIndex || $accountIndex->num_rows === 0) {
+                error_log('Sales order account index creation raced with another schema update.');
+                return false;
+            }
+        }
+
+        $receivedColumn = $connection->query("SHOW COLUMNS FROM sales_orders LIKE 'customer_received_at'");
+        if (!$receivedColumn) {
+            error_log('Could not check customer delivery confirmation schema: ' . $connection->error);
+            return false;
+        }
+        if ($receivedColumn->num_rows === 0 && !$connection->query('ALTER TABLE sales_orders ADD customer_received_at DATETIME NULL DEFAULT NULL AFTER account_id')) {
+            if ($connection->errno !== 1060) {
+                error_log('Could not add customer delivery confirmation column: ' . $connection->error);
+                return false;
+            }
+            $receivedColumn = $connection->query("SHOW COLUMNS FROM sales_orders LIKE 'customer_received_at'");
+            if (!$receivedColumn || $receivedColumn->num_rows === 0) {
+                error_log('Customer delivery confirmation column creation raced with another schema update.');
+                return false;
+            }
+        }
+
+        $deliveryStatusColumn = $connection->query("SHOW COLUMNS FROM sales_orders LIKE 'customer_delivery_status'");
+        if (!$deliveryStatusColumn) {
+            error_log('Could not check customer delivery status schema: ' . $connection->error);
+            return false;
+        }
+        if ($deliveryStatusColumn->num_rows === 0 && !$connection->query("ALTER TABLE sales_orders ADD customer_delivery_status VARCHAR(12) NOT NULL DEFAULT 'pending' AFTER customer_received_at")) {
+            if ($connection->errno !== 1060) {
+                error_log('Could not add customer delivery status column: ' . $connection->error);
+                return false;
+            }
+            $deliveryStatusColumn = $connection->query("SHOW COLUMNS FROM sales_orders LIKE 'customer_delivery_status'");
+            if (!$deliveryStatusColumn || $deliveryStatusColumn->num_rows === 0) {
+                error_log('Customer delivery status column creation raced with another schema update.');
+                return false;
+            }
         }
 
         $orderReferenceColumn = $connection->query("SHOW COLUMNS FROM sales_orders LIKE 'order_reference'");

@@ -43,10 +43,10 @@ function operationsValidDate(string $value): bool
 }
 
 $view = $_GET['view'] ?? 'orders';
-if (!is_string($view) || !in_array($view, ['orders', 'inventory', 'customers', 'reports'], true)) {
+if (!is_string($view) || !in_array($view, ['orders', 'inventory', 'customers', 'login-history', 'reports'], true)) {
     $view = 'orders';
 }
-$viewPermissions = ['orders' => 'orders', 'inventory' => 'inventory', 'customers' => 'customers', 'reports' => 'reports'];
+$viewPermissions = ['orders' => 'orders', 'inventory' => 'inventory', 'customers' => 'customers', 'login-history' => 'customers', 'reports' => 'reports'];
 if (!adminHasPermission($currentAdmin, $viewPermissions[$view])) {
     $availableViews = array_keys(array_filter($viewPermissions, static fn(string $permission): bool => adminHasPermission($currentAdmin, $permission)));
     if (!$availableViews) {
@@ -70,6 +70,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             'reject_payment' => 'orders',
             'record_refund' => 'orders',
             'change_order_status' => 'orders',
+            'confirm_delivery' => 'orders',
             'adjust_stock' => 'inventory',
             'set_threshold' => 'inventory',
             'save_customer' => 'customers',
@@ -352,6 +353,86 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     }
                 }
             }
+        } elseif ($operation === 'confirm_delivery') {
+            $orderId = filter_var($_POST['order_id'] ?? null, FILTER_VALIDATE_INT);
+            if (!$orderId || $orderId < 1) {
+                $errorMessage = 'Choose a valid order for delivery confirmation.';
+            } elseif (!$conn->begin_transaction()) {
+                $errorMessage = 'Could not start delivery confirmation.';
+            } else {
+                $lookup = $conn->prepare('SELECT account_id, status, order_reference, location, admin_delivery_confirmed_at FROM sales_orders WHERE id = ? FOR UPDATE');
+                if (!$lookup) {
+                    $conn->rollback();
+                    error_log('Could not prepare admin delivery confirmation lookup: ' . $conn->error);
+                    $errorMessage = 'Could not load the order for delivery confirmation.';
+                } else {
+                    $lookup->bind_param('i', $orderId);
+                    if (!$lookup->execute()) {
+                        $lookup->close();
+                        $conn->rollback();
+                        error_log('Could not execute admin delivery confirmation lookup: ' . $lookup->error);
+                        $errorMessage = 'Could not load the order for delivery confirmation.';
+                    } else {
+                        $deliveryOrder = $lookup->get_result()->fetch_assoc();
+                        $lookup->close();
+                        if (!$deliveryOrder || $deliveryOrder['status'] === 'Cancelled' || (int) ($deliveryOrder['account_id'] ?? 0) < 1) {
+                            $conn->rollback();
+                            $errorMessage = 'Only active orders linked to a customer account can be confirmed and notified.';
+                        } elseif ($deliveryOrder['admin_delivery_confirmed_at'] !== null) {
+                            $conn->rollback();
+                            operationsRedirect('orders', 'Delivery was already confirmed; no duplicate notification was sent.');
+                        } else {
+                            $update = $conn->prepare('UPDATE sales_orders SET admin_delivery_confirmed_at = NOW(), admin_delivery_confirmed_by = ? WHERE id = ? AND admin_delivery_confirmed_at IS NULL AND status <> \'Cancelled\'');
+                            if (!$update) {
+                                $conn->rollback();
+                                error_log('Could not prepare admin delivery confirmation update: ' . $conn->error);
+                                $errorMessage = 'Could not save delivery confirmation.';
+                            } else {
+                                $update->bind_param('si', $adminUsername, $orderId);
+                                $updated = $update->execute() && $update->affected_rows === 1;
+                                $update->close();
+
+                                $accountId = (int) $deliveryOrder['account_id'];
+                                $orderReference = (string) ($deliveryOrder['order_reference'] ?: '#' . $orderId);
+                                $notificationTitle = 'បានបញ្ជាក់ការដឹកជញ្ជូន · ' . $orderReference;
+                                $notificationMessage = 'រដ្ឋបាលបានបញ្ជាក់ថាការកម្មង់របស់អ្នកបានទៅដល់ទីតាំងដឹកជញ្ជូន។ សូមពិនិត្យប្រវត្តិការទិញ និងបញ្ជាក់ការទទួល។';
+                                $notificationCreatorId = (int) $currentAdmin['id'];
+                                $notification = $updated
+                                    ? $conn->prepare('INSERT INTO store_announcements (title, message, created_by, target_account_id) VALUES (?, ?, ?, ?)')
+                                    : false;
+                                $notificationSaved = false;
+                                if ($notification) {
+                                    $notification->bind_param('ssii', $notificationTitle, $notificationMessage, $notificationCreatorId, $accountId);
+                                    $notificationSaved = $notification->execute();
+                                    if (!$notificationSaved) {
+                                        error_log('Could not notify customer about delivery confirmation: ' . $notification->error);
+                                    }
+                                    $notification->close();
+                                } elseif ($updated) {
+                                    error_log('Could not prepare customer delivery notification: ' . $conn->error);
+                                }
+                                $historySaved = $updated && $notificationSaved && recordSalesOrderHistory(
+                                    $conn,
+                                    $orderId,
+                                    'delivery_confirmed',
+                                    null,
+                                    'Arrived at delivery location',
+                                    'Admin confirmed the order reached its delivery location.',
+                                    null,
+                                    null,
+                                    $adminUsername
+                                );
+                                if (!$historySaved || !$conn->commit()) {
+                                    $conn->rollback();
+                                    $errorMessage = 'Delivery confirmation, customer notification, and order history could not be saved.';
+                                } else {
+                                    operationsRedirect('orders', 'Delivery confirmation sent to the customer.');
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         } elseif ($operation === 'adjust_stock') {
             $productId = filter_var($_POST['product_id'] ?? null, FILTER_VALIDATE_INT);
             $deltaInput = is_string($_POST['change_amount'] ?? null) ? trim($_POST['change_amount']) : '';
@@ -491,6 +572,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $search = is_string($_GET['q'] ?? null) ? trim($_GET['q']) : '';
 $orderStatusFilter = is_string($_GET['status'] ?? null) ? $_GET['status'] : '';
 $paymentStatusFilter = is_string($_GET['payment'] ?? null) ? $_GET['payment'] : '';
+$deliveryStatusFilter = is_string($_GET['delivery'] ?? null) ? $_GET['delivery'] : '';
+if (!in_array($deliveryStatusFilter, ['not_confirmed', 'delivered'], true)) {
+    $deliveryStatusFilter = '';
+}
 $selectedOrderId = filter_input(INPUT_GET, 'details', FILTER_VALIDATE_INT);
 $orders = [];
 $orderCount = 0;
@@ -498,6 +583,11 @@ $ordersPage = filter_var($_GET['page'] ?? 1, FILTER_VALIDATE_INT);
 $ordersPage = $ordersPage && $ordersPage > 0 ? $ordersPage : 1;
 $ordersPageSize = 50;
 $ordersPageCount = 1;
+$loginHistory = [];
+$loginHistoryCount = 0;
+$loginHistoryPageSize = 50;
+$loginHistoryPageCount = 1;
+$loginHistoryOffset = 0;
 $selectedOrder = null;
 $orderHistory = [];
 $products = [];
@@ -543,6 +633,11 @@ if ($view === 'orders') {
         $parameters[] = $paymentStatusFilter;
         $types .= 's';
     }
+    if ($deliveryStatusFilter === 'not_confirmed') {
+        $conditions[] = 's.admin_delivery_confirmed_at IS NULL';
+    } elseif ($deliveryStatusFilter === 'delivered') {
+        $conditions[] = 's.admin_delivery_confirmed_at IS NOT NULL';
+    }
     $where = $conditions ? 'WHERE ' . implode(' AND ', $conditions) : '';
     $countStatement = $conn->prepare("SELECT COUNT(*) AS total FROM sales_orders s $where");
     if (!$countStatement) {
@@ -564,7 +659,7 @@ if ($view === 'orders') {
     $ordersPageCount = max(1, (int) ceil($orderCount / $ordersPageSize));
     $ordersPage = min($ordersPage, $ordersPageCount);
     $offset = ($ordersPage - 1) * $ordersPageSize;
-    $sql = "SELECT s.id, s.order_reference, s.status, s.payment_status, s.product_name, s.customer_name, s.phone_number, s.location, s.quantity, s.unit_price, s.discount_amount, s.paid_amount, s.payment_transaction_id, s.receipt_filename, s.created_at FROM sales_orders s $where ORDER BY s.created_at DESC, s.id DESC LIMIT ? OFFSET ?";
+    $sql = "SELECT s.id, s.order_reference, s.status, s.payment_status, s.product_name, s.customer_name, s.phone_number, s.location, s.quantity, s.unit_price, s.discount_amount, s.paid_amount, s.payment_transaction_id, s.receipt_filename, s.admin_delivery_confirmed_at, s.created_at FROM sales_orders s $where ORDER BY s.created_at DESC, s.id DESC LIMIT ? OFFSET ?";
     $statement = $conn->prepare($sql);
     if (!$statement) {
         error_log('Could not prepare order management list: ' . $conn->error);
@@ -665,6 +760,93 @@ if ($view === 'orders') {
     $customerResult = $statement->get_result();
     while ($row = $customerResult->fetch_assoc()) {
         $customers[] = $row;
+    }
+    $statement->close();
+} elseif ($view === 'login-history') {
+    if (!ensureAccountLoginHistorySchema($conn)) {
+        http_response_code(500);
+        exit('Could not prepare user login history. Check the server error log.');
+    }
+
+    $conditions = [];
+    $parameters = [];
+    $types = '';
+    if ($search !== '') {
+        $conditions[] = '(a.name LIKE ? OR a.email LIKE ? OR COALESCE(l.ip_address, \'\') LIKE ?)';
+        $like = '%' . $search . '%';
+        array_push($parameters, $like, $like, $like);
+        $types = 'sss';
+    }
+    $where = $conditions ? 'WHERE ' . implode(' AND ', $conditions) : '';
+    $countStatement = $conn->prepare("SELECT COUNT(*) AS total FROM account_login_history l INNER JOIN account a ON a.id = l.account_id $where");
+    if (!$countStatement) {
+        error_log('Could not prepare account login history count: ' . $conn->error);
+        http_response_code(500);
+        exit('Could not count user login history.');
+    }
+    if ($types !== '') {
+        $countStatement->bind_param($types, ...$parameters);
+    }
+    if (!$countStatement->execute()) {
+        error_log('Could not execute account login history count: ' . $countStatement->error);
+        $countStatement->close();
+        http_response_code(500);
+        exit('Could not count user login history.');
+    }
+    $loginHistoryCount = (int) $countStatement->get_result()->fetch_assoc()['total'];
+    $countStatement->close();
+
+    $loginHistoryPage = filter_var($_GET['page'] ?? 1, FILTER_VALIDATE_INT);
+    $loginHistoryPage = $loginHistoryPage && $loginHistoryPage > 0 ? $loginHistoryPage : 1;
+    $loginHistoryPageCount = max(1, (int) ceil($loginHistoryCount / $loginHistoryPageSize));
+    $loginHistoryPage = min($loginHistoryPage, $loginHistoryPageCount);
+    $loginHistoryOffset = ($loginHistoryPage - 1) * $loginHistoryPageSize;
+
+    $accountColumns = $conn->query("SELECT COLUMN_NAME FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'account'");
+    if (!$accountColumns) {
+        error_log('Could not inspect account profile fields: ' . $conn->error);
+        http_response_code(500);
+        exit('Could not load user profile fields.');
+    }
+    $availableColumns = [];
+    while ($column = $accountColumns->fetch_assoc()) {
+        $availableColumns[$column['COLUMN_NAME']] = true;
+    }
+    $profileFieldLabels = [
+        'phone_number' => 'Phone',
+        'sex' => 'Gender',
+        'date_of_birth' => 'Date of birth',
+        'address' => 'Address',
+        'bio' => 'Bio',
+    ];
+    $profileFields = array_intersect_key($profileFieldLabels, $availableColumns);
+    $profileSelect = '';
+    foreach (array_keys($profileFields) as $column) {
+        $profileSelect .= ', a.`' . $column . '` AS `' . $column . '`';
+    }
+
+    $statement = $conn->prepare("SELECT l.login_at, l.ip_address, l.user_agent, l.login_method, a.id AS account_id, a.name, a.email, a.created_at AS account_created_at $profileSelect
+        FROM account_login_history l
+        INNER JOIN account a ON a.id = l.account_id
+        $where
+        ORDER BY l.login_at DESC, l.id DESC
+        LIMIT ? OFFSET ?");
+    if (!$statement) {
+        error_log('Could not prepare account login history list: ' . $conn->error);
+        http_response_code(500);
+        exit('Could not load user login history.');
+    }
+    $listParameters = array_merge($parameters, [$loginHistoryPageSize, $loginHistoryOffset]);
+    $statement->bind_param($types . 'ii', ...$listParameters);
+    if (!$statement->execute()) {
+        error_log('Could not execute account login history list: ' . $statement->error);
+        $statement->close();
+        http_response_code(500);
+        exit('Could not load user login history.');
+    }
+    $loginResult = $statement->get_result();
+    while ($row = $loginResult->fetch_assoc()) {
+        $loginHistory[] = $row;
     }
     $statement->close();
 } elseif ($view === 'reports') {
@@ -883,7 +1065,7 @@ if ($view === 'reports' && isset($_GET['export']) && $_GET['export'] === 'csv' &
             </div>
         </div>
     </header>
-    <?php renderAdminPrimaryNavigation($currentAdmin, ['orders' => 'orders', 'inventory' => 'products', 'customers' => 'customers', 'reports' => 'reports'][$view]); ?>
+    <?php renderAdminPrimaryNavigation($currentAdmin, ['orders' => 'orders', 'inventory' => 'products', 'customers' => 'customers', 'login-history' => 'login-history', 'reports' => 'reports'][$view]); ?>
 
     <?php if ($flashMessage !== ''): ?><div class="operation-notice" role="status"><?= operationsEscape($flashMessage) ?></div><?php endif; ?>
     <?php if ($errorMessage !== ''): ?><div class="operation-error" role="alert"><?= operationsEscape($errorMessage) ?></div><?php endif; ?>
@@ -898,6 +1080,7 @@ if ($view === 'reports' && isset($_GET['export']) && $_GET['export'] === 'csv' &
                 <label>Order, customer, or phone<input name="q" value="<?= operationsEscape($search) ?>" placeholder="Search by order number, name, phone"></label>
                 <label>Order status<select name="status"><option value="">All statuses</option><?php foreach (['Pending', 'Paid', 'Processing', 'Completed', 'Cancelled'] as $status): ?><option value="<?= operationsEscape($status) ?>" <?= $orderStatusFilter === $status ? 'selected' : '' ?>><?= operationsEscape($status) ?></option><?php endforeach; ?></select></label>
                 <label>Payment status<select name="payment"><option value="">All payment states</option><?php foreach (['pending', 'verified', 'rejected', 'partially_refunded', 'refunded'] as $status): ?><option value="<?= operationsEscape($status) ?>" <?= $paymentStatusFilter === $status ? 'selected' : '' ?>><?= operationsEscape(ucwords(str_replace('_', ' ', $status))) ?></option><?php endforeach; ?></select></label>
+                <label>Delivery status<select name="delivery"><option value="">All delivery states</option><option value="not_confirmed" <?= $deliveryStatusFilter === 'not_confirmed' ? 'selected' : '' ?>>Not confirmed</option><option value="delivered" <?= $deliveryStatusFilter === 'delivered' ? 'selected' : '' ?>>Delivered to location</option></select></label>
                 <button class="operation-button" type="submit"><i class="fas fa-search"></i> Search</button>
             </form>
             <?php if ($selectedOrder): ?>
@@ -920,11 +1103,20 @@ if ($view === 'reports' && isset($_GET['export']) && $_GET['export'] === 'csv' &
                         <span><b>Payment:</b> <?= operationsEscape(ucwords(str_replace('_', ' ', $selectedOrder['payment_status']))) ?></span>
                         <span><b>Transaction:</b> <?= operationsEscape($selectedOrder['payment_transaction_id'] ?: 'Not recorded') ?></span>
                         <span><b>Delivery:</b> <?= operationsEscape($selectedOrder['location']) ?></span>
+                        <span><b>Delivery confirmation:</b> <?= $selectedOrder['admin_delivery_confirmed_at'] ? 'Confirmed by ' . operationsEscape((string) $selectedOrder['admin_delivery_confirmed_by']) . ' · ' . operationsEscape((string) $selectedOrder['admin_delivery_confirmed_at']) : 'Not confirmed by admin' ?></span>
                         <span><b>Paid:</b> <?= operationsEscape($currencySymbol) ?><?= number_format((float) ($selectedOrder['paid_amount'] ?? 0), 2) ?></span>
                         <span><b>Refunded:</b> <?= operationsEscape($currencySymbol) ?><?= number_format($selectedRefund, 2) ?></span>
                         <?php if ($selectedOrder['receipt_filename']): ?><a href="order-receipt.php?id=<?= (int) $selectedOrder['id'] ?>" target="_blank" rel="noopener"><i class="fas fa-file-arrow-down"></i> View private receipt</a><?php else: ?><span>No receipt stored</span><?php endif; ?>
                     </div>
                     <div class="order-action-grid">
+                        <?php if ($selectedOrder['status'] !== 'Cancelled' && empty($selectedOrder['admin_delivery_confirmed_at']) && (int) ($selectedOrder['account_id'] ?? 0) > 0): ?>
+                            <form method="post" class="operation-card-form" onsubmit="return confirm('Confirm this order has arrived at the customer’s delivery location and notify the customer?');">
+                                <input type="hidden" name="csrf_token" value="<?= operationsEscape($csrfToken) ?>"><input type="hidden" name="operation" value="confirm_delivery"><input type="hidden" name="view" value="orders"><input type="hidden" name="order_id" value="<?= (int) $selectedOrder['id'] ?>">
+                                <h4>Confirm delivery to customer</h4>
+                                <p>Confirm only after the product reaches the order location. The customer will receive a notification and see the confirmation in their cart and profile.</p>
+                                <button class="operation-button" type="submit"><i class="fas fa-truck-fast"></i> Confirm delivered to location</button>
+                            </form>
+                        <?php endif; ?>
                         <?php if ($selectedOrder['status'] !== 'Cancelled' && !in_array($selectedOrder['payment_status'], ['verified', 'partially_refunded', 'refunded'], true)): ?>
                             <form method="post" class="operation-card-form">
                                 <input type="hidden" name="csrf_token" value="<?= operationsEscape($csrfToken) ?>"><input type="hidden" name="operation" value="verify_payment"><input type="hidden" name="view" value="orders"><input type="hidden" name="order_id" value="<?= (int) $selectedOrder['id'] ?>">
@@ -962,7 +1154,7 @@ if ($view === 'reports' && isset($_GET['export']) && $_GET['export'] === 'csv' &
                             </form>
                         <?php endif; ?>
                     </div>
-                    <h4 class="history-title">Order &amp; payment history</h4>
+                    <h4 class="history-title">Order, payment &amp; delivery history</h4>
                     <div class="operations-table-wrap"><table class="operations-table"><thead><tr><th>Event</th><th>Change / details</th><th>Amount / transaction</th><th>Admin / source</th><th>When</th></tr></thead><tbody>
                         <?php foreach ($orderHistory as $event): ?><tr><td><?= operationsEscape(ucwords(str_replace('_', ' ', $event['event_type']))) ?></td><td><?= operationsEscape(trim(($event['old_value'] ? $event['old_value'] . ' → ' : '') . ($event['new_value'] ?? '') . ($event['note'] ? ' · ' . $event['note'] : ''))) ?></td><td><?= $event['amount'] === null ? '—' : '$' . number_format((float) $event['amount'], 2) ?><?= $event['transaction_id'] ? '<br>' . operationsEscape($event['transaction_id']) : '' ?></td><td><?= operationsEscape($event['actor']) ?></td><td><?= operationsEscape($event['created_at']) ?></td></tr><?php endforeach; ?>
                         <?php if (!$orderHistory): ?><tr><td colspan="5">No history events yet.</td></tr><?php endif; ?>
@@ -970,7 +1162,7 @@ if ($view === 'reports' && isset($_GET['export']) && $_GET['export'] === 'csv' &
                 </article>
             <?php endif; ?>
             <div class="operations-table-wrap"><table class="operations-table">
-                <thead><tr><th>Order</th><th>Buyer / contact</th><th>Product</th><th>Total</th><th>Order status</th><th>Payment</th><th>Date</th><th></th></tr></thead><tbody>
+                <thead><tr><th>Order</th><th>Buyer / contact</th><th>Product</th><th>Total</th><th>Order status</th><th>Payment</th><th>Delivery</th><th>Date</th><th></th></tr></thead><tbody>
                 <?php foreach ($orders as $order): ?><tr>
                     <td><strong><?= operationsEscape($order['order_reference'] ?: '#' . $order['id']) ?></strong></td>
                     <td><?= operationsEscape($order['customer_name']) ?><small><?= operationsEscape($order['phone_number']) ?></small></td>
@@ -978,17 +1170,18 @@ if ($view === 'reports' && isset($_GET['export']) && $_GET['export'] === 'csv' &
                     <td><?= operationsEscape($currencySymbol) ?><?= number_format(max(0, (float) $order['unit_price'] * (int) $order['quantity'] - (float) $order['discount_amount']), 2) ?></td>
                     <td><span class="status-badge status-<?= strtolower(operationsEscape($order['status'])) ?>"><?= operationsEscape($order['status']) ?></span></td>
                     <td><span class="status-badge payment-<?= operationsEscape($order['payment_status']) ?>"><?= operationsEscape(ucwords(str_replace('_', ' ', $order['payment_status']))) ?></span></td>
+                    <td><?= $order['admin_delivery_confirmed_at'] ? '<span class="status-badge status-completed">Delivered</span>' : '<span class="status-badge">Not confirmed</span>' ?></td>
                     <td><?= operationsEscape($order['created_at']) ?></td>
                     <td><a class="operation-button operation-button-secondary" href="?view=orders&amp;details=<?= (int) $order['id'] ?>"><i class="fas fa-eye"></i> Review</a></td>
                 </tr><?php endforeach; ?>
-                <?php if (!$orders): ?><tr><td colspan="8">No orders match this search.</td></tr><?php endif; ?>
+                <?php if (!$orders): ?><tr><td colspan="9">No orders match this search.</td></tr><?php endif; ?>
                 </tbody>
             </table></div>
             <div class="operations-pagination">
                 <span>Showing <?= $orderCount === 0 ? 0 : $offset + 1 ?>–<?= min($offset + $ordersPageSize, $orderCount) ?> of <?= $orderCount ?> orders</span>
                 <div>
-                    <?php if ($ordersPage > 1): ?><a class="operation-button operation-button-secondary" href="?<?= operationsEscape(http_build_query(['view' => 'orders', 'q' => $search, 'status' => $orderStatusFilter, 'payment' => $paymentStatusFilter, 'page' => $ordersPage - 1])) ?>">Previous</a><?php endif; ?>
-                    <?php if ($ordersPage < $ordersPageCount): ?><a class="operation-button operation-button-secondary" href="?<?= operationsEscape(http_build_query(['view' => 'orders', 'q' => $search, 'status' => $orderStatusFilter, 'payment' => $paymentStatusFilter, 'page' => $ordersPage + 1])) ?>">Next</a><?php endif; ?>
+                    <?php if ($ordersPage > 1): ?><a class="operation-button operation-button-secondary" href="?<?= operationsEscape(http_build_query(['view' => 'orders', 'q' => $search, 'status' => $orderStatusFilter, 'payment' => $paymentStatusFilter, 'delivery' => $deliveryStatusFilter, 'page' => $ordersPage - 1])) ?>">Previous</a><?php endif; ?>
+                    <?php if ($ordersPage < $ordersPageCount): ?><a class="operation-button operation-button-secondary" href="?<?= operationsEscape(http_build_query(['view' => 'orders', 'q' => $search, 'status' => $orderStatusFilter, 'payment' => $paymentStatusFilter, 'delivery' => $deliveryStatusFilter, 'page' => $ordersPage + 1])) ?>">Next</a><?php endif; ?>
                 </div>
             </div>
             <p class="operations-help">Existing records remain pending verification until an admin confirms payment independently.</p>
@@ -1027,6 +1220,39 @@ if ($view === 'reports' && isset($_GET['export']) && $_GET['export'] === 'csv' &
                 <?php if (!$customers): ?><tr><td colspan="6">No customers match this search.</td></tr><?php endif; ?>
             </tbody></table></div>
             <p class="operations-help">Blocking prevents new online orders from that phone number. It does not delete past order history or stop communication outside this website.</p>
+        </section>
+    <?php elseif ($view === 'login-history'): ?>
+        <section class="operations-section">
+            <div class="operations-section-heading"><div><h2>User login history</h2><p>Successful sign-ins with account profile details and the device/network information recorded at login.</p></div></div>
+            <form class="operations-filter" method="get">
+                <input type="hidden" name="view" value="login-history">
+                <label>Search users<input name="q" value="<?= operationsEscape($search) ?>" placeholder="Name, email, or IP address"></label>
+                <button class="operation-button" type="submit"><i class="fas fa-search"></i> Search</button>
+            </form>
+            <div class="operations-table-wrap"><table class="operations-table login-history-table"><thead><tr><th>Login date</th><th>User</th><th>Profile details</th><th>Sign-in details</th></tr></thead><tbody>
+                <?php foreach ($loginHistory as $login): ?>
+                    <tr>
+                        <td><?= operationsEscape($login['login_at']) ?></td>
+                        <td><strong><?= operationsEscape($login['name']) ?></strong><small><?= operationsEscape($login['email']) ?></small><small>Account #<?= (int) $login['account_id'] ?></small></td>
+                        <td>
+                            <small>Registered: <?= operationsEscape($login['account_created_at']) ?></small>
+                            <?php foreach ($profileFields as $field => $label): ?>
+                                <?php if (trim((string) ($login[$field] ?? '')) !== ''): ?><small><?= operationsEscape($label) ?>: <?= operationsEscape((string) $login[$field]) ?></small><?php endif; ?>
+                            <?php endforeach; ?>
+                        </td>
+                        <td class="login-history-device"><small>Method: <?= operationsEscape(ucwords($login['login_method'])) ?></small><small>IP: <?= operationsEscape($login['ip_address'] ?: 'Not available') ?></small><small>Browser / device: <?= operationsEscape($login['user_agent'] ?: 'Not available') ?></small></td>
+                    </tr>
+                <?php endforeach; ?>
+                <?php if (!$loginHistory): ?><tr><td colspan="4"><?= $search === '' ? 'No successful user logins have been recorded yet.' : 'No login records match this search.' ?></td></tr><?php endif; ?>
+            </tbody></table></div>
+            <div class="operations-pagination">
+                <span>Showing <?= $loginHistoryCount === 0 ? 0 : $loginHistoryOffset + 1 ?>–<?= min($loginHistoryOffset + $loginHistoryPageSize, $loginHistoryCount) ?> of <?= $loginHistoryCount ?> logins</span>
+                <div>
+                    <?php if ($loginHistoryPage > 1): ?><a class="operation-button operation-button-secondary" href="?<?= operationsEscape(http_build_query(['view' => 'login-history', 'q' => $search, 'page' => $loginHistoryPage - 1])) ?>">Previous</a><?php endif; ?>
+                    <?php if ($loginHistoryPage < $loginHistoryPageCount): ?><a class="operation-button operation-button-secondary" href="?<?= operationsEscape(http_build_query(['view' => 'login-history', 'q' => $search, 'page' => $loginHistoryPage + 1])) ?>">Next</a><?php endif; ?>
+                </div>
+            </div>
+            <p class="operations-help">Only successful Google sign-ins are recorded. IP and browser/device values come from the request and may be affected by network proxies or browser privacy settings.</p>
         </section>
     <?php else: ?>
         <section class="operations-section">

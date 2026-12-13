@@ -20,6 +20,8 @@ if (!function_exists('ensureAdminOperationsSchema')) {
                 'coupon_id' => 'BIGINT UNSIGNED NULL DEFAULT NULL',
                 'coupon_code' => 'VARCHAR(40) NULL DEFAULT NULL',
                 'discount_amount' => 'DECIMAL(10,2) NOT NULL DEFAULT 0.00',
+                'admin_delivery_confirmed_at' => 'DATETIME NULL DEFAULT NULL',
+                'admin_delivery_confirmed_by' => 'VARCHAR(100) NULL DEFAULT NULL',
             ],
         ];
 
@@ -130,6 +132,39 @@ if (!function_exists('ensureAdminOperationsSchema')) {
         }
 
         return true;
+    }
+}
+
+if (!function_exists('cambodiaProvinceOptions')) {
+    function cambodiaProvinceOptions(): array
+    {
+        return [
+            'ភ្នំពេញ' => 'Phnom Penh',
+            'បន្ទាយមានជ័យ' => 'Banteay Meanchey',
+            'បាត់ដំបង' => 'Battambang',
+            'កំពង់ចាម' => 'Kampong Cham',
+            'កំពង់ឆ្នាំង' => 'Kampong Chhnang',
+            'កំពង់ស្ពឺ' => 'Kampong Speu',
+            'កំពង់ធំ' => 'Kampong Thom',
+            'កំពត' => 'Kampot',
+            'កណ្តាល' => 'Kandal',
+            'កែប' => 'Kep',
+            'កោះកុង' => 'Koh Kong',
+            'ក្រចេះ' => 'Kratie',
+            'មណ្ឌលគិរី' => 'Mondulkiri',
+            'ឧត្តរមានជ័យ' => 'Oddar Meanchey',
+            'ប៉ៃលិន' => 'Pailin',
+            'ព្រះសីហនុ' => 'Preah Sihanouk',
+            'ព្រះវិហារ' => 'Preah Vihear',
+            'ព្រៃវែង' => 'Prey Veng',
+            'ពោធិ៍សាត់' => 'Pursat',
+            'រតនគិរី' => 'Ratanakiri',
+            'សៀមរាប' => 'Siem Reap',
+            'ស្ទឹងត្រែង' => 'Stung Treng',
+            'ស្វាយរៀង' => 'Svay Rieng',
+            'តាកែវ' => 'Takeo',
+            'ត្បូងឃ្មុំ' => 'Tboung Khmum',
+        ];
     }
 }
 
@@ -317,6 +352,26 @@ if (!function_exists('ensureStoreManagementSchema')) {
                 KEY idx_admin_notifications_unread (read_at, created_at),
                 KEY idx_admin_notifications_type (notification_type, created_at)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            'store_announcements' => "CREATE TABLE store_announcements (
+                id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+                title VARCHAR(160) NOT NULL,
+                message VARCHAR(500) NOT NULL,
+                created_by INT NULL DEFAULT NULL,
+                target_account_id INT NULL DEFAULT NULL,
+                is_active TINYINT(1) NOT NULL DEFAULT 1,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (id),
+                KEY idx_store_announcements_active_created (is_active, created_at),
+                KEY idx_store_announcements_account (target_account_id, is_active, created_at)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            'store_announcement_reads' => "CREATE TABLE store_announcement_reads (
+                announcement_id BIGINT UNSIGNED NOT NULL,
+                recipient_key CHAR(64) NOT NULL,
+                read_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (announcement_id, recipient_key),
+                KEY idx_store_announcement_reads_recipient (recipient_key, read_at),
+                CONSTRAINT fk_store_announcement_reads_announcement FOREIGN KEY (announcement_id) REFERENCES store_announcements (id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
         ];
 
         foreach ($tables as $table => $sql) {
@@ -326,7 +381,45 @@ if (!function_exists('ensureStoreManagementSchema')) {
             }
         }
 
+        $recipientColumn = $connection->query("SHOW COLUMNS FROM store_announcements LIKE 'target_account_id'");
+        if (!$recipientColumn) {
+            error_log('Could not inspect store announcement recipient schema: ' . $connection->error);
+            return false;
+        }
+        if ($recipientColumn->num_rows === 0 && !$connection->query('ALTER TABLE store_announcements ADD target_account_id INT NULL DEFAULT NULL AFTER created_by')) {
+            error_log('Could not add store announcement recipient column: ' . $connection->error);
+            return false;
+        }
+
+        $recipientIndex = $connection->query("SHOW INDEX FROM store_announcements WHERE Key_name = 'idx_store_announcements_account'");
+        if (!$recipientIndex) {
+            error_log('Could not inspect store announcement recipient index: ' . $connection->error);
+            return false;
+        }
+        if ($recipientIndex->num_rows === 0 && !$connection->query('ALTER TABLE store_announcements ADD KEY idx_store_announcements_account (target_account_id, is_active, created_at)')) {
+            error_log('Could not add store announcement recipient index: ' . $connection->error);
+            return false;
+        }
+
         return true;
+    }
+}
+
+if (!function_exists('createStoreAnnouncement')) {
+    function createStoreAnnouncement(mysqli $connection, string $title, string $message, ?int $createdBy = null, ?int $targetAccountId = null): bool
+    {
+        $statement = $connection->prepare('INSERT INTO store_announcements (title, message, created_by, target_account_id) VALUES (?, ?, ?, ?)');
+        if (!$statement) {
+            error_log('Could not prepare store announcement: ' . $connection->error);
+            return false;
+        }
+        $statement->bind_param('ssii', $title, $message, $createdBy, $targetAccountId);
+        $saved = $statement->execute();
+        if (!$saved) {
+            error_log('Could not create store announcement: ' . $statement->error);
+        }
+        $statement->close();
+        return $saved;
     }
 }
 

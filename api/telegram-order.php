@@ -10,6 +10,23 @@ function respond(int $status, array $payload): void
     exit;
 }
 
+require_once __DIR__ . '/db.php';
+if (!isset($conn) || !$conn instanceof mysqli) {
+    respond(500, ['success' => false, 'message' => 'មិនអាចភ្ជាប់ទៅមូលដ្ឋានទិន្នន័យបានទេ។']);
+}
+if (!ensureProductStockColumn($conn)) {
+    respond(500, ['success' => false, 'message' => 'មិនអាចពិនិត្យស្តុកផលិតផលបានទេ។ សូមទាក់ទង Admin។']);
+}
+if (!ensureSalesAnalyticsSchema($conn)) {
+    respond(500, ['success' => false, 'message' => 'មិនអាចរក្សាទុកប្រវត្តិការបញ្ជាទិញបានទេ។ សូមទាក់ទង Admin។']);
+}
+if (!ensureAdminOperationsSchema($conn)) {
+    respond(500, ['success' => false, 'message' => 'មិនអាចរៀបចំប្រព័ន្ធគ្រប់គ្រងការបញ្ជាទិញបានទេ។ សូមទាក់ទង Admin។']);
+}
+if (!ensureStoreManagementSchema($conn)) {
+    respond(500, ['success' => false, 'message' => 'មិនអាចរៀបចំការជូនដំណឹង និងប្រូម៉ូសិនបានទេ។ សូមទាក់ទង Admin។']);
+}
+
 function restoreReservedProductStock(mysqli $conn, int $productId, string $orderReference): bool
 {
     if (!$conn->begin_transaction()) {
@@ -111,6 +128,12 @@ if (session_status() !== PHP_SESSION_ACTIVE && !session_start()) {
     respond(500, ['success' => false, 'message' => 'មិនអាចចាប់ផ្ដើម session បានទេ។ សូមព្យាយាមម្តងទៀត។']);
 }
 
+require_once __DIR__ . '/google-auth.php';
+$orderUser = getCurrentUser($conn);
+if ($orderUser === null) {
+    respond(401, ['success' => false, 'message' => 'សូមចូលគណនីដោយប្រើ Google មុនពេលបញ្ជាទិញ។']);
+}
+
 $submittedToken = $_POST['csrf_token'] ?? '';
 $sessionToken = $_SESSION['order_csrf_token'] ?? '';
 if (!is_string($submittedToken) || !is_string($sessionToken) || $sessionToken === '' || !hash_equals($sessionToken, $submittedToken)) {
@@ -121,6 +144,7 @@ $item = $_POST['item'] ?? '';
 $customerNameInput = $_POST['customer_name'] ?? '';
 $phoneNumberInput = $_POST['phone_number'] ?? '';
 $locationInput = $_POST['location'] ?? '';
+$locationDetailsInput = $_POST['location_details'] ?? '';
 if (
     !is_string($item)
     || !ctype_digit($item)
@@ -128,13 +152,17 @@ if (
     || !is_string($customerNameInput)
     || !is_string($phoneNumberInput)
     || !is_string($locationInput)
+    || !is_string($locationDetailsInput)
 ) {
     respond(422, ['success' => false, 'message' => 'សូមបំពេញឈ្មោះ លេខទូរស័ព្ទ និងទីតាំងឱ្យបានត្រឹមត្រូវ។']);
 }
 
 $customerName = trim($customerNameInput);
 $phoneNumber = trim($phoneNumberInput);
-$location = trim($locationInput);
+$provinceOptions = cambodiaProvinceOptions();
+$province = trim($locationInput);
+$locationDetails = trim($locationDetailsInput);
+$location = $province . ($locationDetails !== '' ? ', ' . $locationDetails : '');
 $phoneNormalized = normalizeCustomerPhone($phoneNumber);
 if (
     $customerName === ''
@@ -144,27 +172,11 @@ if (
     || preg_match('/^[+\d\s().-]+$/D', $phoneNumber) !== 1
     || strlen($phoneNormalized) < 6
     || strlen($phoneNormalized) > 20
-    || $location === ''
+    || !array_key_exists($province, $provinceOptions)
+    || ($locationDetails !== '' && strlen($locationDetails) > 260)
     || strlen($location) > 300
 ) {
     respond(422, ['success' => false, 'message' => 'សូមបំពេញឈ្មោះ លេខទូរស័ព្ទ និងទីតាំងឱ្យបានត្រឹមត្រូវ។']);
-}
-
-require __DIR__ . '/db.php';
-if (!isset($conn) || !$conn instanceof mysqli) {
-    respond(500, ['success' => false, 'message' => 'មិនអាចភ្ជាប់ទៅមូលដ្ឋានទិន្នន័យបានទេ។']);
-}
-if (!ensureProductStockColumn($conn)) {
-    respond(500, ['success' => false, 'message' => 'មិនអាចពិនិត្យស្តុកផលិតផលបានទេ។ សូមទាក់ទង Admin។']);
-}
-if (!ensureSalesAnalyticsSchema($conn)) {
-    respond(500, ['success' => false, 'message' => 'មិនអាចរក្សាទុកប្រវត្តិការបញ្ជាទិញបានទេ។ សូមទាក់ទង Admin។']);
-}
-if (!ensureAdminOperationsSchema($conn)) {
-    respond(500, ['success' => false, 'message' => 'មិនអាចរៀបចំប្រព័ន្ធគ្រប់គ្រងការបញ្ជាទិញបានទេ។ សូមទាក់ទង Admin។']);
-}
-if (!ensureStoreManagementSchema($conn)) {
-    respond(500, ['success' => false, 'message' => 'មិនអាចរៀបចំការជូនដំណឹង និងប្រូម៉ូសិនបានទេ។ សូមទាក់ទង Admin។']);
 }
 
 $customerStatement = $conn->prepare('SELECT is_blocked FROM customer_profiles WHERE phone_normalized = ? LIMIT 1');
@@ -399,7 +411,7 @@ if ($httpStatus < 200 || $httpStatus >= 300 || !is_array($telegramResponse) || (
     respond(502, ['success' => false, 'message' => 'Telegram មិនអាចទទួលព័ត៌មានបានទេ។ សូមព្យាយាមម្តងទៀត។']);
 }
 
-$saleStatement = $conn->prepare("INSERT INTO sales_orders (product_id, product_name, customer_name, phone_number, phone_normalized, location, quantity, unit_price, unit_cost, order_reference, payment_method, status, payment_status, receipt_filename, receipt_mime, inventory_reserved, coupon_id, coupon_code, discount_amount) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, 'online', 'Pending', 'pending', ?, ?, 1, ?, ?, ?)");
+$saleStatement = $conn->prepare("INSERT INTO sales_orders (account_id, product_id, product_name, customer_name, phone_number, phone_normalized, location, quantity, unit_price, unit_cost, order_reference, payment_method, status, payment_status, receipt_filename, receipt_mime, inventory_reserved, coupon_id, coupon_code, discount_amount) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, 'online', 'Pending', 'pending', ?, ?, 1, ?, ?, ?)");
 if (!$saleStatement) {
     unlink($receiptPath);
     restoreReservedProductStock($conn, $productId, $orderReference);
@@ -465,7 +477,8 @@ if ($coupon) {
         respond(409, ['success' => false, 'message' => 'Coupon usage limit was reached. Please check the total and try again.']);
     }
 }
-$saleStatement->bind_param('isssssddsssisd', $productId, $productName, $customerName, $phoneNumber, $phoneNormalized, $location, $productPrice, $unitCost, $orderReference, $receiptFilename, $receiptMime, $couponId, $couponCode, $discountAmount);
+$accountId = (int) $orderUser['id'];
+$saleStatement->bind_param('iisssssddsssisd', $accountId, $productId, $productName, $customerName, $phoneNumber, $phoneNormalized, $location, $productPrice, $unitCost, $orderReference, $receiptFilename, $receiptMime, $couponId, $couponCode, $discountAmount);
 if (!$saleStatement->execute()) {
     error_log('Could not save accepted Telegram order: ' . $saleStatement->error);
     $saleStatement->close();

@@ -53,6 +53,35 @@ function storeManagementSaveSettings(mysqli $connection, int $adminId, array $se
     if (!$connection->begin_transaction()) {
         return false;
     }
+    $previousSettings = [];
+    $lookup = $connection->prepare('SELECT setting_value FROM system_settings WHERE setting_name = ? LIMIT 1');
+    if (!$lookup) {
+        $connection->rollback();
+        error_log('Could not prepare store setting comparison: ' . $connection->error);
+        return false;
+    }
+    foreach ($settings as $key => $entry) {
+        $name = $key;
+        $lookup->bind_param('s', $name);
+        if (!$lookup->execute()) {
+            $lookupError = $lookup->error;
+            $lookup->close();
+            $connection->rollback();
+            error_log('Could not compare store setting: ' . $lookupError);
+            return false;
+        }
+        $row = $lookup->get_result()->fetch_assoc();
+        $previousSettings[$key] = $row === null ? null : (string) $row['setting_value'];
+    }
+    $lookup->close();
+
+    $changedSettings = [];
+    foreach ($settings as $key => $entry) {
+        if ($previousSettings[$key] !== $entry['value']) {
+            $changedSettings[$key] = $entry['value'];
+        }
+    }
+
     $statement = $connection->prepare('INSERT INTO system_settings (setting_name, setting_value, description) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), description = VALUES(description)');
     if (!$statement) {
         $connection->rollback();
@@ -72,7 +101,37 @@ function storeManagementSaveSettings(mysqli $connection, int $adminId, array $se
         }
     }
     $statement->close();
-    if (!adminWriteAudit($connection, 'store_settings_updated', null, null, array_map(static fn(array $entry): string => $entry['value'], $settings)) || !$connection->commit()) {
+
+    $announcementTitle = '';
+    $announcementMessage = '';
+    if (isset($changedSettings['store_name']) || isset($changedSettings['store_logo_url'])) {
+        $announcementTitle = 'Store branding updated';
+        if (isset($changedSettings['store_name'])) {
+            $announcementMessage = $changedSettings['store_name'] === ''
+                ? 'The store name has been cleared.'
+                : 'The store name is now ' . $changedSettings['store_name'] . '.';
+        } else {
+            $announcementMessage = 'The store logo has been updated.';
+        }
+        if (isset($changedSettings['store_name'], $changedSettings['store_logo_url'])) {
+            $announcementMessage .= ' The store logo has also been updated.';
+        }
+    } elseif (
+        isset($changedSettings['home_hero_title'])
+        || isset($changedSettings['home_hero_description'])
+        || isset($changedSettings['home_banner_url'])
+    ) {
+        $announcementTitle = 'Storefront updated';
+        $announcementMessage = 'The storefront homepage content or visuals have been updated.';
+    }
+    $announcementSaved = $announcementTitle === ''
+        || createStoreAnnouncement($connection, $announcementTitle, $announcementMessage, $adminId);
+
+    if (
+        !adminWriteAudit($connection, 'store_settings_updated', null, null, array_map(static fn(array $entry): string => $entry['value'], $settings))
+        || !$announcementSaved
+        || !$connection->commit()
+    ) {
         $connection->rollback();
         return false;
     }
@@ -220,6 +279,62 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             storeManagementRedirect('notifications', 'Notification status updated.');
         }
         $errorMessage = 'Could not update notification status.';
+    } elseif ($operation === 'publish_announcement') {
+        adminRequirePermission($currentAdmin, 'notifications');
+        $title = is_string($_POST['announcement_title'] ?? null) ? trim($_POST['announcement_title']) : '';
+        $message = is_string($_POST['announcement_message'] ?? null) ? trim($_POST['announcement_message']) : '';
+        if ($title === '' || strlen($title) > 160 || $message === '' || strlen($message) > 500) {
+            $errorMessage = 'Enter a title (up to 160 characters) and message (up to 500 characters).';
+        } elseif (!$conn->begin_transaction()) {
+            $errorMessage = 'Could not start the announcement.';
+        } else {
+            $statement = $conn->prepare('INSERT INTO store_announcements (title, message, created_by) VALUES (?, ?, ?)');
+            if (!$statement) {
+                $conn->rollback();
+                error_log('Could not prepare store announcement: ' . $conn->error);
+                $errorMessage = 'Could not publish the announcement.';
+            } else {
+                $adminId = (int) $currentAdmin['id'];
+                $statement->bind_param('ssi', $title, $message, $adminId);
+                $saved = $statement->execute();
+                $announcementId = (int) $statement->insert_id;
+                if (!$saved) {
+                    error_log('Could not publish store announcement: ' . $statement->error);
+                }
+                $statement->close();
+                $audited = $saved && adminWriteAudit($conn, 'store_announcement_published', null, null, ['announcement_id' => $announcementId, 'title' => $title]);
+                if ($audited && $conn->commit()) {
+                    storeManagementRedirect('notifications', 'Announcement published to the storefront.');
+                }
+                $conn->rollback();
+                $errorMessage = 'Could not publish the announcement and audit record.';
+            }
+        }
+    } elseif ($operation === 'deactivate_announcement') {
+        adminRequirePermission($currentAdmin, 'notifications');
+        $announcementId = filter_var($_POST['announcement_id'] ?? null, FILTER_VALIDATE_INT);
+        if (!$announcementId || $announcementId < 1) {
+            $errorMessage = 'Choose a valid announcement.';
+        } elseif (!$conn->begin_transaction()) {
+            $errorMessage = 'Could not start announcement removal.';
+        } else {
+            $statement = $conn->prepare('UPDATE store_announcements SET is_active = 0 WHERE id = ? AND is_active = 1');
+            if (!$statement) {
+                $conn->rollback();
+                error_log('Could not prepare store announcement deactivation: ' . $conn->error);
+                $errorMessage = 'Could not deactivate the announcement.';
+            } else {
+                $statement->bind_param('i', $announcementId);
+                $saved = $statement->execute() && $statement->affected_rows === 1;
+                $statement->close();
+                $audited = $saved && adminWriteAudit($conn, 'store_announcement_deactivated', null, null, ['announcement_id' => $announcementId]);
+                if ($audited && $conn->commit()) {
+                    storeManagementRedirect('notifications', 'Announcement removed from the storefront.');
+                }
+                $conn->rollback();
+                $errorMessage = 'Could not deactivate the announcement.';
+            }
+        }
     } else {
         $errorMessage = 'Unknown store-management action.';
     }
@@ -235,6 +350,7 @@ if ($settingsResult) {
 $currencySymbol = $settings['currency_symbol'] ?? '$';
 $coupons = $conn->query('SELECT id, coupon_code, discount_type, discount_value, minimum_subtotal, max_uses, uses_count, starts_at, expires_at, is_active FROM discount_coupons ORDER BY created_at DESC, id DESC');
 $notifications = $conn->query('SELECT id, notification_type, title, message, target_url, created_at, read_at FROM admin_notifications ORDER BY created_at DESC, id DESC LIMIT 100');
+$announcements = $conn->query('SELECT id, title, message, created_at, is_active FROM store_announcements ORDER BY created_at DESC, id DESC LIMIT 100');
 $unreadCount = 0;
 $unreadResult = $conn->query('SELECT COUNT(*) AS unread FROM admin_notifications WHERE read_at IS NULL');
 if ($unreadResult) {
@@ -316,6 +432,23 @@ header('Cache-Control: no-store, private');
             <td><?= storeManagementEscape((string) $notification['created_at']) ?></td>
             <td><?php if ($notification['read_at'] === null): ?><form method="post"><input type="hidden" name="csrf_token" value="<?= storeManagementEscape($csrfToken) ?>"><input type="hidden" name="operation" value="mark_notification_read"><input type="hidden" name="notification_id" value="<?= (int) $notification['id'] ?>"><button class="operation-button operation-button-secondary" type="submit">Mark read</button></form><?php else: ?>Read<?php endif; ?></td>
         </tr><?php endwhile; else: ?><tr><td colspan="4">No notifications yet.</td></tr><?php endif; ?>
+        </tbody></table></div>
+    </section>
+    <section class="operations-section">
+        <div class="operations-section-heading"><div><h2>Store announcements</h2><p>Send a message to every storefront visitor and customer account through the store notification bell. This does not send an SMS text message.</p></div></div>
+        <form class="security-create-form" method="post">
+            <input type="hidden" name="csrf_token" value="<?= storeManagementEscape($csrfToken) ?>"><input type="hidden" name="operation" value="publish_announcement">
+            <label>Title<input class="operation-input" name="announcement_title" maxlength="160" required></label>
+            <label>Message<textarea class="operation-input" name="announcement_message" maxlength="500" rows="3" required></textarea></label>
+            <button class="operation-button" type="submit"><i class="fas fa-bullhorn"></i> Send to all users</button>
+        </form>
+        <div class="operations-table-wrap"><table class="operations-table"><thead><tr><th>Announcement</th><th>Published</th><th>Status</th><th></th></tr></thead><tbody>
+            <?php if ($announcements): while ($announcement = $announcements->fetch_assoc()): ?><tr>
+                <td><strong><?= storeManagementEscape((string) $announcement['title']) ?></strong><small><?= storeManagementEscape((string) $announcement['message']) ?></small></td>
+                <td><?= storeManagementEscape((string) $announcement['created_at']) ?></td>
+                <td><?= (int) $announcement['is_active'] === 1 ? 'Active' : 'Removed' ?></td>
+                <td><?php if ((int) $announcement['is_active'] === 1): ?><form method="post"><input type="hidden" name="csrf_token" value="<?= storeManagementEscape($csrfToken) ?>"><input type="hidden" name="operation" value="deactivate_announcement"><input type="hidden" name="announcement_id" value="<?= (int) $announcement['id'] ?>"><button class="operation-button operation-button-secondary" type="submit">Remove</button></form><?php endif; ?></td>
+            </tr><?php endwhile; else: ?><tr><td colspan="4">No store announcements yet.</td></tr><?php endif; ?>
         </tbody></table></div>
     </section>
     <?php endif; ?>

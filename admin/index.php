@@ -13,6 +13,18 @@ if (!adminStartSession()) {
 
 $action = $_POST['action'] ?? $_GET['action'] ?? 'list';
 $loginError = '';
+$urlError = isset($_GET['error']) && is_string($_GET['error']) ? trim($_GET['error']) : '';
+if ($urlError === 'token_expired') {
+    $loginError = 'Your sign-in session or token has expired. Please sign in again.';
+} elseif ($urlError === 'bridge_invalid') {
+    $loginError = 'The authentication session is invalid. Please sign in again.';
+} elseif ($urlError === 'admin_not_found') {
+    $loginError = 'No administrator account is linked with this Google email.';
+} elseif ($urlError === 'session_error' || $urlError === 'bridge_db_error') {
+    $loginError = 'Authentication service error. Please sign in with your credentials.';
+} elseif ($urlError !== '') {
+    $loginError = 'Sign-in failed. Please enter your credentials to continue.';
+}
 $csrfValid = adminCsrfValid();
 $csrfToken = adminCsrfToken();
 
@@ -87,36 +99,237 @@ if ($currentAdmin === null) {
     <head>
         <meta charset="UTF-8">
         <meta name="viewport" content="width=device-width, initial-scale=1.0">
-        <title>Admin Sign In</title>
-        <link rel="stylesheet" href="../home/page.css">
-        <link rel="stylesheet" href="../home/fashion-theme.css?v=<?php echo filemtime(__DIR__ . '/../home/fashion-theme.css'); ?>">
+        <title>Admin Sign In • 4K STORE</title>
+        <link rel="icon" href="../home/logo/logome.png" type="image/x-icon">
+        <link rel="apple-touch-icon" href="../home/logo/logome.png">
+        <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+        <link rel="stylesheet" href="../home/page.css?v=<?php echo filemtime(__DIR__ . '/../home/page.css'); ?>">
+        <link rel="stylesheet" href="../css/theme-mode.css?v=<?php echo filemtime(__DIR__ . '/../css/theme-mode.css'); ?>">
+        <link rel="stylesheet" href="./backoffice-theme.css?v=<?php echo filemtime(__DIR__ . '/backoffice-theme.css'); ?>">
         <script src="../js/page-navigation.js?v=<?php echo filemtime(__DIR__ . '/../js/page-navigation.js'); ?>" defer></script>
         <style>
-            .admin-login-wrap { min-height: 100vh; display: grid; place-items: center; padding: 24px; }
-            .admin-login-card { width: min(100%, 420px); padding: 34px; border: 1px solid rgba(0,242,254,.35); border-radius: 24px; background: rgba(10,16,32,.92); color: #fff; }
-            .admin-login-card h1 { margin: 0 0 8px; }
-            .admin-login-card p { color: rgba(255,255,255,.7); }
-            .admin-login-card label { display: block; margin: 18px 0 7px; }
-            .admin-login-card input { box-sizing: border-box; width: 100%; padding: 12px; border: 1px solid rgba(0,242,254,.3); border-radius: 10px; background: rgba(255,255,255,.08); color: #fff; font: inherit; }
-            .admin-login-card button { width: 100%; margin-top: 22px; padding: 12px; border: 0; border-radius: 10px; background: #00d9ee; color: #07111e; font: inherit; font-weight: 700; cursor: pointer; }
-            .admin-login-error { margin-top: 16px; color: #ff8b9b; }
+            body.admin-storefront {
+                background-color: var(--app-bg, #f5f5f7);
+                margin: 0;
+                font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Outfit", "Kantumruy Pro", sans-serif;
+            }
+            .admin-login-wrap {
+                min-height: 100vh;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                padding: 24px;
+                background: var(--app-bg, #f5f5f7);
+                box-sizing: border-box;
+            }
+            .admin-login-card {
+                width: 100%;
+                max-width: 420px;
+                padding: 40px 32px;
+                border: 1px solid var(--app-border, rgba(0, 0, 0, 0.08));
+                border-radius: var(--radius-xl, 24px);
+                background: var(--app-surface-solid, #ffffff);
+                color: var(--app-label-primary, #1d1d1f);
+                box-shadow: var(--modal-shadow, 0 24px 60px -12px rgba(0, 0, 0, 0.18));
+                text-align: center;
+                box-sizing: border-box;
+            }
+            .admin-login-card .brand-emblem {
+                display: inline-flex;
+                justify-content: center;
+                margin-bottom: 16px;
+                text-decoration: none;
+            }
+            .admin-login-card .brand-hologram-cube {
+                width: 52px;
+                height: 52px;
+                border-radius: 14px;
+                overflow: hidden;
+                background: var(--app-surface-secondary, rgba(0, 0, 0, 0.04));
+                border: 1px solid var(--app-border, rgba(0, 0, 0, 0.08));
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
+            }
+            .admin-login-card .brand-hologram-cube img {
+                width: 100%;
+                height: 100%;
+                object-fit: cover;
+            }
+            .admin-login-card h1 {
+                font-size: 26px;
+                font-weight: 700;
+                letter-spacing: -0.02em;
+                color: var(--app-label-primary, #1d1d1f);
+                margin: 0 0 6px;
+            }
+            .admin-login-card p {
+                font-size: 14px;
+                color: var(--app-label-secondary, #6e6e73);
+                line-height: 1.5;
+                margin: 0 0 24px;
+            }
+            .admin-login-error {
+                display: flex;
+                align-items: center;
+                gap: 10px;
+                background: var(--app-danger-bg, rgba(255, 59, 48, 0.1));
+                border: 1px solid rgba(255, 59, 48, 0.25);
+                color: var(--app-danger, #ff3b30);
+                padding: 12px 16px;
+                border-radius: 14px;
+                font-size: 13.5px;
+                font-weight: 600;
+                margin-bottom: 20px;
+                text-align: left;
+                line-height: 1.45;
+            }
+            .admin-login-error i { font-size: 16px; flex-shrink: 0; }
+            .admin-login-field {
+                text-align: left;
+                margin-bottom: 18px;
+            }
+            .admin-login-card label {
+                display: block;
+                font-size: 12px;
+                font-weight: 600;
+                text-transform: uppercase;
+                letter-spacing: 0.05em;
+                color: var(--app-label-secondary, #6e6e73);
+                margin-bottom: 6px;
+            }
+            .admin-login-card input[type="text"],
+            .admin-login-card input[type="password"] {
+                width: 100%;
+                height: 44px;
+                padding: 0 14px;
+                border: 1px solid var(--app-border, rgba(0, 0, 0, 0.1));
+                border-radius: 10px;
+                background: var(--app-surface-secondary, rgba(0, 0, 0, 0.04));
+                color: var(--app-label-primary, #1d1d1f);
+                font-size: 15px;
+                font-family: inherit;
+                box-sizing: border-box;
+                transition: all 160ms cubic-bezier(0.16, 1, 0.3, 1);
+            }
+            .admin-login-card input:focus {
+                outline: none;
+                border-color: var(--app-accent, #0071e3);
+                background: var(--app-surface-solid, #ffffff);
+                box-shadow: 0 0 0 3px var(--app-accent-surface, rgba(0, 113, 227, 0.08));
+            }
+            .admin-submit-btn {
+                width: 100%;
+                height: 46px;
+                margin-top: 8px;
+                border: none;
+                border-radius: 9999px;
+                background: var(--app-action-bg, #1d1d1f);
+                color: var(--app-action-text, #ffffff);
+                font-size: 15px;
+                font-weight: 600;
+                font-family: inherit;
+                cursor: pointer;
+                transition: all 160ms cubic-bezier(0.16, 1, 0.3, 1);
+                display: inline-flex;
+                align-items: center;
+                justify-content: center;
+                gap: 8px;
+                box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+            }
+            .admin-submit-btn:hover {
+                background: var(--app-action-hover, #333336);
+                transform: translateY(-1px);
+                box-shadow: 0 4px 14px rgba(0, 0, 0, 0.16);
+            }
+            .admin-submit-btn:active {
+                transform: scale(0.98);
+            }
+            .admin-login-footer {
+                display: flex;
+                justify-content: center;
+                align-items: center;
+                gap: 12px;
+                margin-top: 24px;
+                padding-top: 20px;
+                border-top: 1px solid var(--app-border-subtle, rgba(0, 0, 0, 0.06));
+            }
+            .dna-badge {
+                display: inline-flex;
+                align-items: center;
+                gap: 6px;
+                padding: 4px 12px;
+                border-radius: 9999px;
+                background: var(--app-accent-surface, rgba(0, 113, 227, 0.08));
+                color: var(--app-accent, #0071e3);
+                font-size: 11.5px;
+                font-weight: 600;
+                border: 1px solid rgba(0, 113, 227, 0.15);
+            }
+            .cyber-glow-btn {
+                display: inline-flex;
+                align-items: center;
+                gap: 8px;
+                padding: 8px 18px;
+                border-radius: 9999px;
+                background: var(--app-surface-secondary, rgba(0, 0, 0, 0.04));
+                border: 1px solid var(--app-border, rgba(0, 0, 0, 0.08));
+                color: var(--app-label-primary, #1d1d1f);
+                font-size: 13px;
+                font-weight: 600;
+                text-decoration: none;
+                transition: all 160ms;
+            }
+            .cyber-glow-btn:hover {
+                background: var(--app-surface-hover, rgba(0, 0, 0, 0.07));
+                transform: translateY(-1px);
+            }
         </style>
-        <link rel="stylesheet" href="./backoffice-theme.css?v=<?php echo filemtime(__DIR__ . '/backoffice-theme.css'); ?>">
-        <link rel="stylesheet" href="../css/theme-mode.css?v=<?php echo filemtime(__DIR__ . '/../css/theme-mode.css'); ?>">
     </head>
     <body class="fashion-storefront admin-storefront">
         <main class="admin-login-wrap">
             <form class="admin-login-card" method="post" action="index.php">
-                <h1>Admin sign in</h1>
-                <p>Sign in to view private customer orders and manage products.</p>
-                <?php if ($loginError !== ''): ?><div class="admin-login-error"><?= htmlspecialchars($loginError, ENT_QUOTES, 'UTF-8') ?></div><?php endif; ?>
+                <a href="../home/index.php" class="brand-emblem" title="Return to 4K STORE">
+                    <div class="brand-hologram-cube">
+                        <img src="../home/logo/icon.png" alt="4K STORE" onerror="this.src='../home/logo/logome.png'">
+                    </div>
+                </a>
+                <div>
+                    <span class="dna-badge" style="margin-bottom: 12px;"><i class="fas fa-shield-halved"></i> Authorized Staff Only</span>
+                </div>
+                <h1>Admin Portal</h1>
+                <p>Sign in to access store operations, analytics, and management.</p>
+
+                <?php if ($loginError !== ''): ?>
+                    <div class="admin-login-error" role="alert">
+                        <i class="fas fa-circle-exclamation"></i>
+                        <span><?= htmlspecialchars($loginError, ENT_QUOTES, 'UTF-8') ?></span>
+                    </div>
+                <?php endif; ?>
+
                 <input type="hidden" name="action" value="login">
                 <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>">
-                <label for="adminUsername">Username</label>
-                <input id="adminUsername" name="username" type="text" autocomplete="username" required>
-                <label for="adminPassword">Password</label>
-                <input id="adminPassword" name="password" type="password" autocomplete="current-password" required>
-                <button type="submit">Sign in</button>
+
+                <div class="admin-login-field">
+                    <label for="adminUsername">Username</label>
+                    <input id="adminUsername" name="username" type="text" autocomplete="username" placeholder="Enter username" required autofocus>
+                </div>
+
+                <div class="admin-login-field">
+                    <label for="adminPassword">Password</label>
+                    <input id="adminPassword" name="password" type="password" autocomplete="current-password" placeholder="••••••••" required>
+                </div>
+
+                <button type="submit" class="admin-submit-btn">
+                    <i class="fas fa-arrow-right-to-bracket"></i> Sign In
+                </button>
+
+                <div class="admin-login-footer">
+                    <a href="../home/index.php" class="cyber-glow-btn" style="text-decoration: none; font-size: 13px;">
+                        <i class="fas fa-arrow-left"></i> Return to Store
+                    </a>
+                </div>
             </form>
         </main>
         <script src="../js/theme-mode.js?v=<?php echo filemtime(__DIR__ . '/../js/theme-mode.js'); ?>"></script>
@@ -146,7 +359,7 @@ if (!adminHasPermission($currentAdmin, 'products')) {
     exit('You do not have permission to access the admin dashboard.');
 }
 header('Cache-Control: no-store, private');
-if (!in_array($action, ['list', 'add', 'edit', 'delete'], true)) {
+if (!in_array($action, ['list', 'add', 'edit', 'delete', 'clear_activity'], true)) {
     $action = 'list';
 }
 
@@ -165,7 +378,19 @@ if (!ensureAdminOperationsSchema($conn) || !ensureStoreManagementSchema($conn)) 
 $currencySymbol = storeCurrencySymbol($conn);
 
 $error_msg = '';
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($action, ['add', 'edit', 'delete'], true) && !$csrfValid) {
+$success_msg = '';
+$clearedParam = isset($_GET['activity_cleared']) && is_string($_GET['activity_cleared']) ? trim($_GET['activity_cleared']) : '';
+if ($clearedParam !== '') {
+    $scopeLabels = [
+        'all' => 'ទាំងអស់ (All: Edit, Add, Delete)',
+        'delete' => 'ប្រវត្តលុប (Delete Only)',
+        'edit' => 'ប្រវត្តិកែប្រែ (Edit Only)',
+        'add' => 'ប្រវត្តិបន្ថែម (Add Only)',
+    ];
+    $displayLabel = $scopeLabels[$clearedParam] ?? htmlspecialchars($clearedParam, ENT_QUOTES, 'UTF-8');
+    $success_msg = 'ប្រវត្តិសកម្មភាពផលិតផល ' . $displayLabel . ' ត្រូវបានសម្អាតដោយជោគជ័យ។';
+}
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($action, ['add', 'edit', 'delete', 'clear_activity'], true) && !$csrfValid) {
     $error_msg = 'The form expired. Please reload and try again.';
 }
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'logout' && !$csrfValid) {
@@ -254,6 +479,39 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'delete' && $csrfValid)
         : 'Error deleting product: ' . $stmt->error;
     $conn->rollback();
     $stmt->close();
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'clear_activity' && $csrfValid) {
+    if (!adminHasPermission($currentAdmin, 'products') && !adminHasPermission($currentAdmin, 'security')) {
+        $error_msg = 'You do not have permission to clear activity logs.';
+    } else {
+        $scope = isset($_POST['activity_scope']) && is_string($_POST['activity_scope']) ? trim($_POST['activity_scope']) : 'all';
+        $validScopes = ['all', 'add', 'edit', 'delete'];
+        if (!in_array($scope, $validScopes, true)) {
+            $scope = 'all';
+        }
+
+        if ($scope === 'all') {
+            $cleared = $conn->query('DELETE FROM product_activity');
+        } else {
+            $clearStmt = $conn->prepare('DELETE FROM product_activity WHERE action = ?');
+            if ($clearStmt) {
+                $clearStmt->bind_param('s', $scope);
+                $cleared = $clearStmt->execute();
+                $clearStmt->close();
+            } else {
+                $cleared = false;
+            }
+        }
+
+        if ($cleared) {
+            adminWriteAudit($conn, 'clear_product_activity', null, null, ['scope' => $scope]);
+            header('Location: index.php?activity_cleared=' . urlencode($scope));
+            exit;
+        } else {
+            $error_msg = 'Failed to clear product activity history: ' . $conn->error;
+        }
+    }
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($action === 'add' || $action === 'edit') && $csrfValid) {
@@ -411,7 +669,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($action === 'add' || $action === '
                 'Stock is now ' . $stock . ' unit(s), at or below its alert threshold.',
                 'operations.php?view=inventory'
             );
-            if (!$activitySaved || !$stockLogged || !$notificationSaved || !$conn->commit()) {
+            $storeNotificationSaved = createStoreAnnouncement(
+                $conn,
+                $action === 'add' ? 'New product added' : 'Product updated',
+                $action === 'add' ? $name . ' is now available in the store.' : $name . ' has been updated in the store.',
+                (int) $currentAdmin['id']
+            );
+            if (!$activitySaved || !$stockLogged || !$notificationSaved || !$storeNotificationSaved || !$conn->commit()) {
                 $conn->rollback();
                 $error_msg = 'Product and its activity record could not be saved.';
                 if ($stmt) {
@@ -535,6 +799,19 @@ $activityHistory = $activityStatement->get_result();
 $salesStatement->close();
 $activityStatement->close();
 
+$activityCounts = ['add' => 0, 'edit' => 0, 'delete' => 0];
+$totalActivityCount = 0;
+$countsResult = $conn->query('SELECT action, COUNT(*) AS cnt FROM product_activity GROUP BY action');
+if ($countsResult) {
+    while ($row = $countsResult->fetch_assoc()) {
+        $act = (string) $row['action'];
+        $cnt = (int) $row['cnt'];
+        $activityCounts[$act] = $cnt;
+        $totalActivityCount += $cnt;
+    }
+    $countsResult->close();
+}
+
 $result = $conn->query('SELECT * FROM products ORDER BY id DESC');
 $lowStockResult = $conn->query('SELECT name, stock, low_stock_threshold FROM products WHERE stock <= low_stock_threshold ORDER BY stock ASC, name ASC');
 $inventoryResult = $conn->query('SELECT COALESCE(SUM(stock), 0) AS units FROM products');
@@ -557,128 +834,60 @@ $inventoryUnits = (int) $inventoryResult->fetch_assoc()['units'];
     <link rel="stylesheet" href="../home/fashion-theme.css?v=<?php echo filemtime(__DIR__ . '/../home/fashion-theme.css'); ?>">
     <script src="../js/page-navigation.js?v=<?php echo filemtime(__DIR__ . '/../js/page-navigation.js'); ?>" defer></script>
     <style>
-        .admin-dashboard-container {
-            max-width: 1140px;
-            margin: 40px auto 60px;
-            padding: 0 20px;
-            position: relative;
-            z-index: 10;
-        }
-
-        .admin-header-glass {
-            background: linear-gradient(135deg, rgba(15, 23, 42, 0.88) 0%, rgba(30, 27, 75, 0.8) 50%, rgba(15, 23, 42, 0.92) 100%);
-            backdrop-filter: blur(28px) saturate(180%);
-            -webkit-backdrop-filter: blur(28px) saturate(180%);
-            border: 1px solid rgba(99, 102, 241, 0.35);
-            border-radius: 28px;
-            padding: 24px 30px;
-            margin-bottom: 24px;
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            flex-wrap: wrap;
-            gap: 16px;
-            box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.3), 0 20px 40px rgba(0, 0, 0, 0.6);
-        }
-
-        .admin-table-glass {
-            width: 100%;
-            background: linear-gradient(135deg, rgba(15, 23, 42, 0.85) 0%, rgba(20, 25, 55, 0.8) 100%);
-            backdrop-filter: blur(28px) saturate(180%);
-            -webkit-backdrop-filter: blur(28px) saturate(180%);
-            border: 1px solid rgba(99, 102, 241, 0.28);
-            border-radius: 28px;
-            overflow: hidden;
-            box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.3), 0 30px 60px -10px rgba(0, 0, 0, 0.65);
-        }
-
-        table {
-            width: 100%;
-            border-collapse: collapse;
-            text-align: left;
-        }
-
-        thead {
-            background: rgba(255, 255, 255, 0.08);
-            border-bottom: 1px solid rgba(255, 255, 255, 0.16);
-        }
-
-        th {
-            padding: 16px 20px;
-            font-size: 13.5px;
-            font-weight: 700;
-            color: #00f2fe;
-            text-transform: uppercase;
-            letter-spacing: 0.05em;
-        }
-
-        td {
-            padding: 16px 20px;
-            border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-            color: rgba(255, 255, 255, 0.88);
-            font-size: 14px;
-            vertical-align: middle;
-        }
-
-        tbody tr:hover {
-            background: rgba(255, 255, 255, 0.05);
-        }
-
         .app-icon-img {
-            width: 48px;
-            height: 48px;
-            border-radius: 14px;
+            width: 44px;
+            height: 44px;
+            border-radius: 10px;
             object-fit: cover;
-            border: 1px solid rgba(255, 255, 255, 0.25);
-            background: rgba(255, 255, 255, 0.08);
+            border: 1px solid var(--app-border, rgba(0, 0, 0, 0.08));
+            background: var(--app-surface-secondary, rgba(0, 0, 0, 0.04));
         }
 
         .btn-table {
             display: inline-flex;
             align-items: center;
             gap: 6px;
-            padding: 6px 14px;
-            border-radius: 9999px;
-            font-size: 12.5px;
+            padding: 5px 12px;
+            border-radius: var(--radius-pill, 9999px);
+            font-size: 12px;
             font-weight: 600;
             text-decoration: none;
-            border: 1px solid transparent;
-            transition: all 0.2s ease;
+            transition: all var(--duration-fast, 160ms) var(--ease-apple);
         }
 
         .btn-edit {
-            background: rgba(0, 242, 254, 0.15);
-            border-color: rgba(0, 242, 254, 0.4);
-            color: #00f2fe;
+            background: var(--app-accent-surface, rgba(0, 113, 227, 0.08));
+            border: 1px solid rgba(0, 113, 227, 0.15);
+            color: var(--app-accent, #0071e3);
         }
 
         .btn-edit:hover {
-            background: rgba(0, 242, 254, 0.3);
-            transform: translateY(-2px);
+            background: rgba(0, 113, 227, 0.16);
+            transform: translateY(-1px);
         }
 
         .btn-delete {
-            background: rgba(255, 68, 68, 0.15);
-            border-color: rgba(255, 68, 68, 0.4);
-            color: #ff5555;
+            background: var(--app-danger-bg, rgba(255, 59, 48, 0.1));
+            border: 1px solid rgba(255, 59, 48, 0.2);
+            color: var(--app-danger, #ff3b30);
             margin-left: 6px;
         }
 
         .btn-delete:hover {
-            background: rgba(255, 68, 68, 0.3);
-            transform: translateY(-2px);
+            background: rgba(255, 59, 48, 0.18);
+            transform: translateY(-1px);
         }
 
         .delete-confirmation-backdrop {
             position: fixed;
             inset: 0;
-            z-index: 2000;
+            z-index: 9999;
             display: grid;
             place-items: center;
             padding: 20px;
-            background: rgba(3, 6, 17, 0.76);
-            backdrop-filter: blur(8px);
-            -webkit-backdrop-filter: blur(8px);
+            background: rgba(0, 0, 0, 0.45);
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
         }
 
         .delete-confirmation-backdrop[hidden] {
@@ -686,47 +895,48 @@ $inventoryUnits = (int) $inventoryResult->fetch_assoc()['units'];
         }
 
         .delete-confirmation-dialog {
-            width: min(100%, 420px);
-            padding: 30px;
-            border: 1px solid rgba(255, 85, 85, 0.55);
-            border-radius: 24px;
-            background: linear-gradient(145deg, rgba(19, 25, 45, 0.99), rgba(10, 15, 30, 0.99));
-            box-shadow: 0 24px 70px rgba(0, 0, 0, 0.6), 0 0 28px rgba(255, 68, 68, 0.16);
-            color: #fff;
+            width: min(100%, 400px);
+            padding: 32px 28px;
+            border: 1px solid var(--app-border, rgba(0, 0, 0, 0.1));
+            border-radius: var(--radius-xl, 24px);
+            background: var(--app-surface-solid, #ffffff);
+            box-shadow: var(--modal-shadow, 0 24px 60px -12px rgba(0, 0, 0, 0.25));
+            color: var(--app-label-primary, #1d1d1f);
             text-align: center;
+            animation: modalSpringUp 0.28s var(--ease-spring) forwards;
         }
 
         .delete-warning-icon {
             display: grid;
-            width: 64px;
-            height: 64px;
+            width: 56px;
+            height: 56px;
             place-items: center;
-            margin: 0 auto 18px;
-            border: 1px solid rgba(255, 85, 85, 0.4);
+            margin: 0 auto 16px;
             border-radius: 50%;
-            background: rgba(255, 68, 68, 0.13);
-            color: #ff6262;
-            font-size: 26px;
+            background: var(--app-danger-bg, rgba(255, 59, 48, 0.12));
+            color: var(--app-danger, #ff3b30);
+            font-size: 24px;
         }
 
         .delete-confirmation-dialog h2 {
-            margin-bottom: 10px;
-            color: #fff;
-            font-size: 21px;
+            margin-bottom: 8px;
+            color: var(--app-label-primary, #1d1d1f);
+            font-size: 20px;
+            font-weight: 700;
         }
 
         .delete-confirmation-dialog p {
-            color: rgba(226, 232, 240, 0.78);
+            color: var(--app-label-secondary, #6e6e73);
             font-size: 14px;
-            line-height: 1.65;
+            line-height: 1.5;
         }
 
         .delete-product-name {
             display: block;
-            margin: 12px 0 22px;
-            overflow-wrap: anywhere;
-            color: #fff;
+            margin: 12px 0 20px;
             font-weight: 700;
+            color: var(--app-label-primary, #1d1d1f);
+            overflow-wrap: anywhere;
         }
 
         .delete-confirmation-actions {
@@ -1290,6 +1500,9 @@ $inventoryUnits = (int) $inventoryResult->fetch_assoc()['units'];
         <?php if ($error_msg !== ''): ?>
             <div class="admin-error"><?= htmlspecialchars($error_msg, ENT_QUOTES, 'UTF-8') ?></div>
         <?php endif; ?>
+        <?php if ($success_msg !== ''): ?>
+            <div class="admin-success-banner"><i class="fas fa-circle-check"></i> <?= htmlspecialchars($success_msg, ENT_QUOTES, 'UTF-8') ?></div>
+        <?php endif; ?>
 
         <?php if (adminHasPermission($currentAdmin, 'orders')): ?>
         <?php
@@ -1378,7 +1591,12 @@ $inventoryUnits = (int) $inventoryResult->fetch_assoc()['units'];
         <?php endif; ?>
 
         <section class="analytics-section">
-            <h3><i class="fas fa-clock-rotate-left" style="color:var(--cyber-purple);"></i> Product activity (latest 50)</h3>
+            <div class="analytics-section-header">
+                <h3 style="margin-bottom: 0;"><i class="fas fa-clock-rotate-left" style="color:var(--cyber-purple);"></i> Product activity (latest 50)</h3>
+                <button type="button" class="btn-clear-activity" id="openClearActivityModal" <?= $totalActivityCount === 0 ? 'disabled' : '' ?>>
+                    <i class="fas fa-trash-can"></i> សម្អាតប្រវត្តិ (Clear History)
+                </button>
+            </div>
             <div class="admin-table-glass analytics-table-wrap">
                 <table>
                     <thead><tr><th>Action</th><th>Product</th><th>Changed fields</th><th>Who</th><th>When</th></tr></thead>
@@ -1497,8 +1715,85 @@ $inventoryUnits = (int) $inventoryResult->fetch_assoc()['units'];
         <input type="hidden" name="id" id="deleteProductId">
         <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>">
     </form>
+    <div class="delete-confirmation-backdrop" id="clearActivityModal" hidden>
+        <section class="delete-confirmation-dialog" role="alertdialog" aria-modal="true" aria-labelledby="clearActivityTitle" aria-describedby="clearActivityMessage" tabindex="-1" style="max-width: 440px;">
+            <div class="delete-warning-icon"><i class="fas fa-clock-rotate-left"></i></div>
+            <h2 id="clearActivityTitle">សម្អាតប្រវត្តិសកម្មភាព</h2>
+            <p id="clearActivityMessage">ជ្រើសរើសជម្រើសខាងក្រោមដើម្បីសម្អាតប្រវត្តិផលិតផល។ សកម្មភាពនេះមិនអាចត្រឡប់វិញបានទេ។</p>
+
+            <form action="index.php" method="POST" id="clearActivityForm">
+                <input type="hidden" name="action" value="clear_activity">
+                <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>">
+
+                <div class="activity-scope-selector" style="text-align: left; margin: 16px 0 22px;">
+                    <label style="display: block; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--app-label-secondary); margin-bottom: 8px;">ជម្រើសសម្អាត (Clear Option)</label>
+                    <div style="display: flex; flex-direction: column; gap: 8px;">
+                        <label class="scope-option-card">
+                            <span class="scope-option-title">
+                                <input type="radio" name="activity_scope" value="all" checked>
+                                <span><i class="fas fa-layer-group" style="color: var(--app-accent, #0071e3); margin-right: 5px;"></i> ទាំងអស់ (All: Edit, Add, Delete)</span>
+                            </span>
+                            <span class="scope-badge"><?= (int) $totalActivityCount ?></span>
+                        </label>
+                        <label class="scope-option-card">
+                            <span class="scope-option-title">
+                                <input type="radio" name="activity_scope" value="delete">
+                                <span><i class="fas fa-trash-can" style="color: var(--app-danger, #ff3b30); margin-right: 5px;"></i> ប្រវត្តលុប (Delete Only)</span>
+                            </span>
+                            <span class="scope-badge badge-danger"><?= (int) ($activityCounts['delete'] ?? 0) ?></span>
+                        </label>
+                        <label class="scope-option-card">
+                            <span class="scope-option-title">
+                                <input type="radio" name="activity_scope" value="edit">
+                                <span><i class="fas fa-pen-to-square" style="color: #ff9500; margin-right: 5px;"></i> ប្រវត្តិកែប្រែ (Edit Only)</span>
+                            </span>
+                            <span class="scope-badge badge-warning"><?= (int) ($activityCounts['edit'] ?? 0) ?></span>
+                        </label>
+                        <label class="scope-option-card">
+                            <span class="scope-option-title">
+                                <input type="radio" name="activity_scope" value="add">
+                                <span><i class="fas fa-plus-circle" style="color: #34c759; margin-right: 5px;"></i> ប្រវត្តិបន្ថែម (Add Only)</span>
+                            </span>
+                            <span class="scope-badge badge-success"><?= (int) ($activityCounts['add'] ?? 0) ?></span>
+                        </label>
+                    </div>
+                </div>
+
+                <div class="delete-confirmation-actions">
+                    <button type="button" class="delete-cancel-button" id="cancelClearActivity">បោះបង់</button>
+                    <button type="submit" class="delete-confirm-button" id="confirmClearActivity" style="background: var(--app-danger, #ff3b30); border-color: var(--app-danger, #ff3b30); color: #fff;">
+                        <i class="fas fa-trash-can"></i> សម្អាតប្រវត្តិ
+                    </button>
+                </div>
+            </form>
+        </section>
+    </div>
     <script>
         (() => {
+            /* ── Clear-Activity Modal ── */
+            const clearModal = document.getElementById('clearActivityModal');
+            const clearDialog = clearModal ? clearModal.querySelector('[role="alertdialog"]') : null;
+            const openClearBtn  = document.getElementById('openClearActivityModal');
+            const cancelClearBtn = document.getElementById('cancelClearActivity');
+
+            const openClearModal = () => {
+                if (!clearModal) return;
+                clearModal.hidden = false;
+                if (clearDialog) clearDialog.focus();
+            };
+            const closeClearModal = () => {
+                if (!clearModal) return;
+                clearModal.hidden = true;
+                if (openClearBtn) openClearBtn.focus();
+            };
+
+            if (openClearBtn) openClearBtn.addEventListener('click', openClearModal);
+            if (cancelClearBtn) cancelClearBtn.addEventListener('click', closeClearModal);
+            if (clearModal) {
+                clearModal.addEventListener('click', (e) => { if (e.target === clearModal) closeClearModal(); });
+            }
+
+            /* ── Delete-Product Modal ── */
             const modal = document.getElementById('deleteConfirmation');
             const dialog = modal.querySelector('[role="alertdialog"]');
             const productName = document.getElementById('deleteProductName');
@@ -1532,7 +1827,10 @@ $inventoryUnits = (int) $inventoryResult->fetch_assoc()['units'];
                 if (event.target === modal) closeModal();
             });
             document.addEventListener('keydown', (event) => {
-                if (event.key === 'Escape' && !modal.hidden) closeModal();
+                if (event.key === 'Escape') {
+                    if (clearModal && !clearModal.hidden) closeClearModal();
+                    if (modal && !modal.hidden) closeModal();
+                }
             });
         })();
     </script>

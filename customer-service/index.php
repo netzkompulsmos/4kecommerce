@@ -1,3 +1,12 @@
+<?php
+require_once __DIR__ . '/../api/db.php';
+require_once __DIR__ . '/../api/google-auth.php';
+// Start session and resolve persistent login cookie BEFORE any HTML output
+if (session_status() !== PHP_SESSION_ACTIVE) {
+    session_start();
+}
+$currentUser = getCurrentUser($conn);
+?>
 <!DOCTYPE html>
 <html lang="km">
 
@@ -15,34 +24,28 @@
         .support-cyber-layer {
             position: relative;
             z-index: 10;
-            width: min(1180px, 100%);
+            width: min(1140px, 100%);
             min-height: calc(100vh - 112px);
             margin: 0 auto;
             display: flex;
             align-items: center;
             justify-content: center;
-            padding: clamp(20px, 4vw, 48px) 24px;
+            padding: clamp(20px, 4vw, 48px) 16px;
         }
 
         .support-cyber-card {
             width: 100%;
-            min-height: min(660px, calc(100vh - 160px));
             display: grid;
             grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
             align-content: center;
             align-items: center;
             column-gap: clamp(28px, 5vw, 64px);
-            row-gap: 18px;
-            background: linear-gradient(135deg, rgba(15, 23, 42, 0.85) 0%, rgba(30, 27, 75, 0.75) 50%, rgba(15, 23, 42, 0.9) 100%);
-            backdrop-filter: blur(28px) saturate(180%);
-            -webkit-backdrop-filter: blur(28px) saturate(180%);
-            border: 1px solid rgba(99, 102, 241, 0.35);
-            border-radius: 32px;
-            padding: clamp(28px, 5vw, 64px);
-            box-shadow: 
-                0 25px 60px -10px rgba(0, 0, 0, 0.9),
-                0 0 35px rgba(99, 102, 241, 0.2),
-                inset 0 1px 1px rgba(255, 255, 255, 0.3);
+            row-gap: 24px;
+            background: var(--app-surface-solid);
+            border: 1px solid var(--app-border);
+            border-radius: var(--radius-xl);
+            padding: clamp(28px, 5vw, 56px);
+            box-shadow: var(--modal-shadow);
         }
 
         .support-intro {
@@ -52,19 +55,19 @@
         }
 
         .support-intro h2 {
-            font-size: clamp(28px, 3vw, 42px);
-            font-weight: 800;
-            line-height: 1.3;
-            color: #fff;
-            font-family: 'Space Grotesk', sans-serif;
+            font-size: clamp(26px, 3.2vw, 38px);
+            font-weight: 700;
+            line-height: 1.25;
+            color: var(--app-label-primary);
+            letter-spacing: -0.02em;
         }
 
         .support-intro p {
             max-width: 440px;
             margin-top: 14px;
-            color: var(--text-muted);
+            color: var(--app-label-secondary);
             font-size: 15px;
-            line-height: 1.8;
+            line-height: 1.65;
         }
 
         .support-intro .dna-badge {
@@ -85,30 +88,29 @@
 
         .form-group label {
             display: block;
-            font-size: 13.5px;
-            font-weight: 700;
-            color: rgba(255, 255, 255, 0.88);
-            margin-bottom: 8px;
+            font-size: 13px;
+            font-weight: 600;
+            color: var(--app-label-secondary);
+            margin-bottom: 6px;
         }
 
         .form-control-cyber {
             width: 100%;
-            padding: 13px 18px;
-            border-radius: 16px;
-            background: rgba(0, 240, 255, 0.06);
-            border: 1px solid rgba(0, 240, 255, 0.25);
-            color: #fff;
+            padding: 12px 16px;
+            border-radius: var(--radius-sm);
+            background: var(--app-surface-secondary);
+            border: 1px solid var(--app-border);
+            color: var(--app-label-primary);
             font-family: inherit;
             font-size: 14.5px;
             outline: none;
-            transition: all 0.25s ease;
-            box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.3);
+            transition: all var(--duration-fast) var(--ease-apple);
         }
 
         .form-control-cyber:focus {
-            background: rgba(0, 240, 255, 0.12);
-            border-color: var(--cyber-cyan);
-            box-shadow: 0 0 16px rgba(0, 240, 255, 0.35);
+            background: var(--app-surface-solid);
+            border-color: var(--app-accent);
+            box-shadow: 0 0 0 3px var(--app-accent-surface);
         }
 
         textarea.form-control-cyber {
@@ -117,24 +119,24 @@
         }
 
         .alert-cyber {
-            padding: 12px 18px;
-            border-radius: 16px;
+            padding: 14px 18px;
+            border-radius: var(--radius-md);
             font-size: 13.5px;
-            font-weight: 700;
+            font-weight: 600;
             margin-top: 18px;
             text-align: center;
         }
 
         .alert-success {
-            background: rgba(0, 255, 170, 0.15);
-            border: 1px solid var(--cyber-emerald);
-            color: var(--cyber-emerald);
+            background: var(--app-success-bg);
+            border: 1px solid rgba(52, 199, 89, 0.25);
+            color: var(--app-success);
         }
 
         .alert-error {
-            background: rgba(255, 42, 133, 0.15);
-            border: 1px solid var(--cyber-pink);
-            color: #ff66b2;
+            background: var(--app-danger-bg);
+            border: 1px solid rgba(255, 59, 48, 0.25);
+            color: var(--app-danger);
         }
 
         .support-after-form {
@@ -157,7 +159,7 @@
                 grid-template-columns: minmax(0, 1fr);
                 gap: 22px;
                 padding: clamp(22px, 6vw, 36px);
-                border-radius: 26px;
+                border-radius: var(--radius-lg);
             }
 
             .support-intro,
@@ -184,7 +186,7 @@
 
             .support-cyber-card {
                 padding: 22px 16px;
-                border-radius: 22px;
+                border-radius: var(--radius-md);
             }
         }
     </style>

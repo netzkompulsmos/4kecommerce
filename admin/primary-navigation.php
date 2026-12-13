@@ -13,10 +13,19 @@ if (!function_exists('renderAdminPrimaryNavigation')) {
             ['key' => 'products', 'label' => 'Products', 'icon' => 'fa-boxes-stacked', 'url' => $can('products') ? 'index.php' : 'operations.php?view=inventory', 'visible' => $can('products') || $can('inventory')],
             ['key' => 'orders', 'label' => 'Orders', 'icon' => 'fa-receipt', 'url' => 'operations.php?view=orders', 'visible' => $can('orders')],
             ['key' => 'customers', 'label' => 'Customers', 'icon' => 'fa-users', 'url' => $can('customers') ? 'operations.php?view=customers' : '../customer-service/dashboard.php', 'visible' => $can('customers') || $can('support')],
+            ['key' => 'login-history', 'label' => 'Login history', 'icon' => 'fa-clock-rotate-left', 'url' => 'operations.php?view=login-history', 'visible' => $can('customers')],
             ['key' => 'reports', 'label' => 'Reports', 'icon' => 'fa-chart-line', 'url' => 'operations.php?view=reports', 'visible' => $can('reports')],
         ];
         echo '<nav class="admin-primary-nav" aria-label="Admin sections">';
-        echo '<a class="admin-primary-brand" href="index.php"><i class="fas fa-store"></i><span>4K STORE<small>Admin</small></span></a>';
+        echo '<a class="admin-primary-brand" href="index.php"><div class="brand-hologram-cube"><img src="../home/logo/icon.png" alt="4K STORE" onerror="this.src=\'../home/logo/logome.png\'"></div><span>4K STORE<small>Admin Portal</small></span></a>';
+        echo '<div class="notification-widget notification-widget-admin" data-notification-widget data-role="admin" data-endpoint="../api/notifications.php" data-csrf="' . htmlspecialchars(adminCsrfToken(), ENT_QUOTES, 'UTF-8') . '">';
+        echo '<button class="notification-trigger" type="button" aria-expanded="false" aria-controls="adminNotificationPanel" aria-label="Notifications"><i class="fas fa-bell" aria-hidden="true"></i><span class="notification-count" data-notification-count hidden></span></button>';
+        echo '<section class="notification-panel" id="adminNotificationPanel" data-notification-panel hidden><div class="notification-panel-heading"><strong>Notifications</strong><button class="notification-mark-all" type="button" data-notification-mark-all>Mark all read</button></div><div class="notification-list" data-notification-list><p class="notification-empty">Loading notifications…</p></div>';
+        if ($can('notifications')) {
+            echo '<a class="notification-footer" href="store-management.php?view=notifications">Manage notifications</a>';
+        }
+        echo '</section>';
+        echo '</div>';
         echo '<span class="admin-primary-label">Workspace</span>';
         foreach ($items as $item) {
             if (!$item['visible']) {
@@ -59,5 +68,6 @@ if (!function_exists('renderAdminPrimaryNavigation')) {
         }
         echo '<form class="admin-sidebar-logout" action="logout.php" method="post"><input type="hidden" name="csrf_token" value="' . htmlspecialchars(adminCsrfToken(), ENT_QUOTES, 'UTF-8') . '"><button type="submit"><i class="fas fa-arrow-right-from-bracket" aria-hidden="true"></i><span>Log out</span></button></form>';
         echo '</nav>';
+        echo '<script src="../js/notifications.js?v=' . (int) filemtime(__DIR__ . '/../js/notifications.js') . '" defer></script>';
     }
 }
