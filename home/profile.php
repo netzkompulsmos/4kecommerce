@@ -31,6 +31,68 @@ $csrfToken     = $_SESSION['profile_csrf_token'];
 $updateSuccess = false;
 $updateError   = '';
 
+if (isset($_GET['card_added']) && $_GET['card_added'] === '1') {
+    $updateSuccess = true;
+}
+if (isset($_GET['card_error']) && $_GET['card_error'] === '1') {
+    $updateError = 'Card setup could not be completed. Please try again.';
+}
+
+ensureAccountPaymentMethodsSchema($conn);
+$savedCards = [];
+$savedCardsError = '';
+$savedCardStatement = $conn->prepare(
+    'SELECT id, card_brand, card_last4, card_exp_month, card_exp_year, is_default
+     FROM account_payment_methods
+     WHERE account_id = ?
+     ORDER BY is_default DESC, created_at DESC'
+);
+if ($savedCardStatement) {
+    $savedCardAccountId = (int) $user['id'];
+    $savedCardStatement->bind_param('i', $savedCardAccountId);
+    if ($savedCardStatement->execute()) {
+        $savedCardResult = $savedCardStatement->get_result();
+        while ($savedCard = $savedCardResult->fetch_assoc()) {
+            $savedCards[] = $savedCard;
+        }
+    } else {
+        $savedCardsError = 'Saved payment methods are temporarily unavailable.';
+    }
+    $savedCardStatement->close();
+} else {
+    $savedCardsError = 'Saved payment methods are temporarily unavailable.';
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['remove_card'])) {
+    $submitted = $_POST['csrf_token'] ?? '';
+    $cardId = filter_var($_POST['card_id'] ?? null, FILTER_VALIDATE_INT);
+    if (!is_string($submitted) || !hash_equals($csrfToken, $submitted)) {
+        $updateError = 'Security validation failed. Please refresh and try again.';
+    } elseif (!$cardId || $cardId < 1) {
+        $updateError = 'Choose a valid saved card.';
+    } else {
+        $removeStatement = $conn->prepare(
+            'DELETE FROM account_payment_methods WHERE id = ? AND account_id = ?'
+        );
+        if ($removeStatement) {
+            $removeAccountId = (int) $user['id'];
+            $removeStatement->bind_param('ii', $cardId, $removeAccountId);
+            if ($removeStatement->execute() && $removeStatement->affected_rows > 0) {
+                $updateSuccess = true;
+                $savedCards = array_values(array_filter(
+                    $savedCards,
+                    static fn(array $card): bool => (int) $card['id'] !== $cardId
+                ));
+            } else {
+                $updateError = 'The saved card could not be removed.';
+            }
+            $removeStatement->close();
+        } else {
+            $updateError = 'The saved card could not be removed.';
+        }
+    }
+}
+
 // Handle profile update
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_profile'])) {
     $submitted = $_POST['csrf_token'] ?? '';
@@ -138,7 +200,7 @@ $currentUser = $user;
 <html lang="km">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=0.75, maximum-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Profile • <?php echo htmlspecialchars($storeName, ENT_QUOTES, 'UTF-8'); ?></title>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
     <link rel="icon" href="./logo/logome.png" type="image/x-icon">
@@ -146,6 +208,7 @@ $currentUser = $user;
     <link rel="stylesheet" href="./fashion-theme.css?v=<?php echo filemtime(__DIR__ . '/fashion-theme.css'); ?>">
     <link rel="stylesheet" href="../css/theme-mode.css?v=<?php echo filemtime(__DIR__ . '/../css/theme-mode.css'); ?>">
     <script src="../js/page-navigation.js?v=<?php echo filemtime(__DIR__ . '/../js/page-navigation.js'); ?>" defer></script>
+    <script src="https://js.stripe.com/v3/" defer></script>
     <style>
         .profile-cyber-layer {
             position: relative;
@@ -400,6 +463,139 @@ $currentUser = $user;
             color: var(--app-danger);
             font-size: 12px;
         }
+        .saved-card-list {
+            display: grid;
+            gap: 12px;
+        }
+        .saved-card-item {
+            display: grid;
+            grid-template-columns: 48px minmax(0, 1fr) auto;
+            align-items: center;
+            gap: 12px;
+            padding: 14px;
+            border: 1px solid var(--app-border);
+            border-radius: var(--radius-md);
+            background: var(--app-surface-secondary);
+        }
+        .saved-card-icon {
+            width: 48px;
+            height: 48px;
+            display: grid;
+            place-items: center;
+            border-radius: 12px;
+            background: var(--app-accent-surface);
+            color: var(--app-accent);
+            font-size: 22px;
+        }
+        .saved-card-details {
+            display: grid;
+            gap: 3px;
+            min-width: 0;
+        }
+        .saved-card-details strong {
+            font-size: 14px;
+        }
+        .saved-card-details span {
+            color: var(--app-label-secondary);
+            font-size: 12px;
+        }
+        .saved-card-remove {
+            border: 1px solid rgba(255,59,48,.22);
+            border-radius: 10px;
+            background: var(--app-danger-bg);
+            color: var(--app-danger);
+            padding: 8px 10px;
+            cursor: pointer;
+        }
+        .add-card-button {
+            width: fit-content;
+            margin-top: 12px;
+            border: 0;
+            border-radius: 12px;
+            padding: 11px 16px;
+            background: var(--app-accent);
+            color: #fff;
+            font-weight: 700;
+            cursor: pointer;
+        }
+        .add-card-button:disabled {
+            opacity: .65;
+            cursor: wait;
+        }
+        .saved-card-status {
+            min-height: 18px;
+            margin-top: 8px;
+            color: var(--app-danger);
+            font-size: 12px;
+        }
+        .stripe-card-modal {
+            position: fixed;
+            inset: 0;
+            z-index: 10050;
+            display: grid;
+            place-items: center;
+            padding: 16px;
+            background: rgba(7, 12, 24, .48);
+            backdrop-filter: blur(14px) saturate(150%);
+            -webkit-backdrop-filter: blur(14px) saturate(150%);
+        }
+        .stripe-card-modal[hidden] { display: none; }
+        .stripe-card-modal-card {
+            position: relative;
+            width: min(520px, calc(100vw - 32px));
+            max-height: calc(100vh - 32px);
+            overflow: hidden;
+            border: 1px solid var(--app-border);
+            border-radius: 20px;
+            background: #fff;
+            box-shadow: 0 24px 70px rgba(0,0,0,.28);
+        }
+        .stripe-card-modal-heading {
+            height: 48px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0 12px 0 16px;
+            border-bottom: 1px solid rgba(0,0,0,.08);
+            color: #1d1d1f;
+            font-size: 14px;
+            font-weight: 700;
+        }
+        .stripe-card-modal-close {
+            width: 34px;
+            height: 34px;
+            border: 0;
+            border-radius: 50%;
+            background: #f2f2f7;
+            color: #1d1d1f;
+            cursor: pointer;
+        }
+        .stripe-card-modal-body {
+            min-height: 480px;
+            max-height: calc(100vh - 80px);
+            overflow-y: auto;
+            background: #fff;
+        }
+        .stripe-card-modal-status {
+            min-height: 480px;
+            display: grid;
+            place-items: center;
+            color: #6e6e73;
+            font-size: 14px;
+        }
+        @media(max-width:520px){
+            .stripe-card-modal { padding: 8px; }
+            .stripe-card-modal-card { width: calc(100vw - 16px); max-height: calc(100vh - 16px); border-radius: 16px; }
+            .stripe-card-modal-body { min-height: calc(100vh - 72px); max-height: calc(100vh - 72px); }
+        }
+        @media(max-width:520px){
+            .saved-card-item {
+                grid-template-columns: 42px minmax(0, 1fr);
+            }
+            .saved-card-remove {
+                grid-column: 1 / -1;
+            }
+        }
         .purchase-history-empty {
             margin: 0;
             padding: 20px;
@@ -463,12 +659,29 @@ $currentUser = $user;
             .profile-cyber-layer{padding:0 14px;margin-top:16px;}
             .profile-grid{grid-template-columns:1fr;}
             .profile-grid .span-full{grid-column:1;}
+            .profile-section{padding:20px 16px;}
+            .profile-hero{gap:16px;margin-bottom:20px;}
+            .profile-meta{min-width:0;width:100%;}
+            .profile-meta h2{overflow-wrap:anywhere;}
+            .profile-btn-row{display:grid;grid-template-columns:1fr;}
+            .profile-btn-row .cyber-glow-btn{width:100%;box-sizing:border-box;justify-content:center;}
+            .saved-card-item{grid-template-columns:42px minmax(0,1fr);padding:12px;}
+            .saved-card-remove{grid-column:1/-1;width:100%;min-height:40px;}
+            .add-card-button{width:100%;min-height:46px;}
+            .purchase-history-actions,.purchase-history-contact-links{width:100%;}
+            .purchase-history-action,.purchase-history-contact-links a{min-height:40px;}
         }
         @media(max-width:520px){
             .profile-section{border-radius:22px;}
             .profile-hero{flex-direction:column;align-items:center;text-align:center;}
             .purchase-history-card{grid-template-columns:56px minmax(0,1fr);gap:12px;padding:11px;}
             .purchase-history-image{width:56px;height:56px;}
+            .profile-field{padding:14px 12px;}
+            .profile-field input,.profile-field textarea,.profile-field select{min-height:44px;font-size:16px;}
+            .profile-meta p{font-size:13px;overflow-wrap:anywhere;}
+            .purchase-history-details{font-size:11.5px;}
+            .purchase-history-actions,.purchase-history-contact-links{display:grid;grid-template-columns:1fr;}
+            .purchase-history-action,.purchase-history-contact-links a{width:100%;box-sizing:border-box;}
         }
 
         .profile-page-close {
@@ -650,6 +863,55 @@ $currentUser = $user;
                 </div>
             </form>
 
+            <section aria-labelledby="savedCardsTitle">
+                <div class="profile-label"><span id="savedCardsTitle"><i class="fas fa-credit-card"></i> Saved cards</span></div>
+                <?php if ($savedCardsError !== ''): ?>
+                    <div class="p-alert p-alert-err"><i class="fas fa-circle-exclamation"></i> <?php echo htmlspecialchars($savedCardsError, ENT_QUOTES, 'UTF-8'); ?></div>
+                <?php elseif (!$savedCards): ?>
+                    <p class="purchase-history-empty">No Visa or Mastercard is saved to your profile yet.</p>
+                <?php else: ?>
+                    <div class="saved-card-list">
+                        <?php foreach ($savedCards as $savedCard): ?>
+                            <?php
+                            $brand = strtolower((string) $savedCard['card_brand']);
+                            $brandIcon = $brand === 'visa' ? 'fab fa-cc-visa' : ($brand === 'mastercard' ? 'fab fa-cc-mastercard' : 'fas fa-credit-card');
+                            $expiry = trim(($savedCard['card_exp_month'] ? str_pad((string) $savedCard['card_exp_month'], 2, '0', STR_PAD_LEFT) : '') . '/' . ($savedCard['card_exp_year'] ?? ''));
+                            ?>
+                            <article class="saved-card-item">
+                                <div class="saved-card-icon"><i class="<?php echo $brandIcon; ?>"></i></div>
+                                <div class="saved-card-details">
+                                    <strong><?php echo htmlspecialchars(ucwords($brand ?: 'Card'), ENT_QUOTES, 'UTF-8'); ?> <?php echo $savedCard['card_last4'] !== '' ? '•••• ' . htmlspecialchars((string) $savedCard['card_last4'], ENT_QUOTES, 'UTF-8') : ''; ?></strong>
+                                    <?php if ($expiry !== '/'): ?><span>Expires <?php echo htmlspecialchars($expiry, ENT_QUOTES, 'UTF-8'); ?></span><?php endif; ?>
+                                    <?php if ((int) $savedCard['is_default'] === 1): ?><span>Default payment card</span><?php endif; ?>
+                                </div>
+                                <form method="post">
+                                    <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8'); ?>">
+                                    <input type="hidden" name="remove_card" value="1">
+                                    <input type="hidden" name="card_id" value="<?php echo (int) $savedCard['id']; ?>">
+                                    <button class="saved-card-remove" type="submit" onclick="return confirm('Remove this saved card?');">Remove</button>
+                                </form>
+                            </article>
+                        <?php endforeach; ?>
+                    </div>
+                <?php endif; ?>
+                <button type="button" class="add-card-button" data-add-card>
+                    <i class="fas fa-plus"></i> Add Visa / Mastercard
+                </button>
+                <div class="saved-card-status" data-add-card-status role="status" aria-live="polite"></div>
+            </section>
+
+            <div id="stripeCardModal" class="stripe-card-modal" role="dialog" aria-modal="true" aria-labelledby="stripeCardModalTitle" hidden>
+                <div class="stripe-card-modal-card">
+                    <div class="stripe-card-modal-heading">
+                        <span id="stripeCardModalTitle"><i class="fab fa-cc-visa"></i> &nbsp; Add Visa / Mastercard</span>
+                        <button type="button" class="stripe-card-modal-close" data-stripe-card-close aria-label="Close card setup">&times;</button>
+                    </div>
+                    <div id="stripeCardModalBody" class="stripe-card-modal-body">
+                        <div class="stripe-card-modal-status" data-stripe-card-status>Loading secure Stripe checkout…</div>
+                    </div>
+                </div>
+            </div>
+
             <section aria-labelledby="purchaseHistoryTitle">
                 <div class="profile-label"><span id="purchaseHistoryTitle"><i class="fas fa-bag-shopping"></i> Purchase History</span></div>
                 <?php if ($purchaseHistoryError !== ''): ?>
@@ -824,6 +1086,65 @@ $currentUser = $user;
             progressWrap.style.display = 'none'; progressBar.style.width = '0';
             uploadMsg.textContent = ''; uploadMsg.style.color = '';
         }
+    })();
+    </script>
+    <script>
+    (() => {
+        const button = document.querySelector("[data-add-card]");
+        const status = document.querySelector("[data-add-card-status]");
+        const modal = document.getElementById("stripeCardModal");
+        const modalBody = document.getElementById("stripeCardModalBody");
+        let embeddedCheckout = null;
+        if (!button || !status) return;
+
+        const closeModal = () => {
+            if (embeddedCheckout) {
+                embeddedCheckout.destroy();
+                embeddedCheckout = null;
+            }
+            if (modal) modal.hidden = true;
+            document.body.style.overflow = "";
+        };
+
+        document.querySelectorAll("[data-stripe-card-close]").forEach(closeButton => {
+            closeButton.addEventListener("click", closeModal);
+        });
+        document.addEventListener("keydown", event => {
+            if (event.key === "Escape" && modal && !modal.hidden) closeModal();
+        });
+
+        button.addEventListener("click", async () => {
+            button.disabled = true;
+            status.textContent = "Opening secure card setup...";
+            try {
+                const response = await fetch("../api/stripe-card.php", {
+                    method: "POST",
+                    credentials: "same-origin",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        csrf_token: <?php echo json_encode($csrfToken); ?>
+                    })
+                });
+                const payload = await response.json();
+                if (!response.ok || !payload.success) throw new Error(payload.error || "Could not open card setup.");
+                if (!payload.client_secret) throw new Error("Stripe did not return a secure card setup.");
+                if (!window.Stripe) throw new Error("Stripe Checkout could not load. Refresh and try again.");
+                if (modal) modal.hidden = false;
+                document.body.style.overflow = "hidden";
+                if (modalBody) modalBody.innerHTML = '<div class="stripe-card-modal-status">Loading secure Stripe checkout…</div>';
+                const publishableKey = <?php echo json_encode(applicationConfigValue('STRIPE_PUBLISHABLE_KEY') ?? ''); ?>;
+                const stripe = window.Stripe(publishableKey);
+                embeddedCheckout = await stripe.initEmbeddedCheckout({
+                    fetchClientSecret: async () => payload.client_secret
+                });
+                if (modalBody) modalBody.innerHTML = "";
+                embeddedCheckout.mount(modalBody);
+            } catch (error) {
+                status.textContent = error.message;
+            } finally {
+                button.disabled = false;
+            }
+        });
     })();
     </script>
     <script>

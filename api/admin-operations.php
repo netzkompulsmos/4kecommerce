@@ -190,6 +190,16 @@ if (!function_exists('ensureAdminSecuritySchema')) {
         }
 
         $tables = [
+            'admin_google_accounts' => "CREATE TABLE admin_google_accounts (
+                id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+                admin_id INT NOT NULL,
+                google_email VARCHAR(255) NOT NULL,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (id),
+                UNIQUE KEY uq_admin_google_email (google_email),
+                UNIQUE KEY uq_admin_google_account (admin_id, google_email),
+                KEY idx_admin_google_admin (admin_id)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
             'admin_login_attempts' => "CREATE TABLE admin_login_attempts (
                 id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
                 ip_address VARCHAR(45) NOT NULL,

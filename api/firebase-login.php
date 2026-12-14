@@ -89,7 +89,7 @@ $configurationComplete = $apiKey !== '' && $authDomain !== '' && $projectId !== 
                     const firebaseMessages = {
                         'auth/configuration-not-found': 'Google sign-in is not enabled for this Firebase project. Enable Authentication > Sign-in method > Google.',
                         'auth/operation-not-allowed': 'Google is disabled in Firebase. Enable Authentication > Sign-in method > Google.',
-                        'auth/unauthorized-domain': 'Add localhost to Authentication > Settings > Authorized domains.',
+                        'auth/unauthorized-domain': 'Add localhost and 127.0.0.1 to Authentication > Settings > Authorized domains.',
                         'auth/popup-blocked': 'Allow popups for localhost, then try again.',
                         'auth/popup-closed-by-user': 'Google sign-in was cancelled.'
                     };

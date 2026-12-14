@@ -20,6 +20,12 @@ if (
     || $message === ''
     || strlen($message) > 10000
 ) {
+    if (strpos(strtolower((string) ($_SERVER['HTTP_ACCEPT'] ?? '')), 'application/json') !== false) {
+        http_response_code(422);
+        header('Content-Type: application/json');
+        echo json_encode(['success' => false, 'error' => 'សូមបញ្ចូលឈ្មោះ អ៊ីម៉ែល និងសារឱ្យបានត្រឹមត្រូវ។']);
+        exit;
+    }
     header('Location: index.php?error=1', true, 303);
     exit;
 }
@@ -27,6 +33,12 @@ if (
 $statement = $conn->prepare('INSERT INTO messages (name, email, message) VALUES (?, ?, ?)');
 if (!$statement) {
     error_log('Could not prepare customer message insert: ' . $conn->error);
+    if (strpos(strtolower((string) ($_SERVER['HTTP_ACCEPT'] ?? '')), 'application/json') !== false) {
+        http_response_code(500);
+        header('Content-Type: application/json');
+        echo json_encode(['success' => false, 'error' => 'មិនអាចបញ្ជូនសារได้ទេ។']);
+        exit;
+    }
     header('Location: index.php?error=1', true, 303);
     exit;
 }
@@ -36,6 +48,16 @@ if (!$saved) {
     error_log('Could not save customer message: ' . $statement->error);
 }
 $statement->close();
+
+if (strpos(strtolower((string) ($_SERVER['HTTP_ACCEPT'] ?? '')), 'application/json') !== false) {
+    header('Content-Type: application/json');
+    http_response_code($saved ? 200 : 500);
+    echo json_encode([
+        'success' => $saved,
+        'error' => $saved ? null : 'មិនអាចបញ្ជូនសារได้ទេ។',
+    ]);
+    exit;
+}
 
 header('Location: index.php?' . ($saved ? 'success=1' : 'error=1'), true, 303);
 exit;

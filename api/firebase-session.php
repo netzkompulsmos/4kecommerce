@@ -107,35 +107,67 @@ $adminEmails = array_filter(array_map(
     'strtolower',
     array_map('trim', explode(',', applicationConfigValue('ADMIN_GOOGLE_EMAILS') ?? ''))
 ));
-$isAdmin = !$hasPendingCheckout
-    && in_array(strtolower(trim((string) $firebaseUser['email'])), $adminEmails, true);
-if ($isAdmin) {
+$googleEmail = strtolower(trim((string) $firebaseUser['email']));
+$adminRow = null;
+if (!$hasPendingCheckout) {
+    if (!applicationTableExists($conn, 'admin_google_accounts')) {
+        $conn->query(
+            'CREATE TABLE admin_google_accounts (
+                id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+                admin_id INT NOT NULL,
+                google_email VARCHAR(255) NOT NULL,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (id),
+                UNIQUE KEY uq_admin_google_email (google_email),
+                UNIQUE KEY uq_admin_google_account (admin_id, google_email),
+                KEY idx_admin_google_admin (admin_id)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
+        );
+    }
     $adminStmt = $conn->prepare(
-        "SELECT id, username FROM admins WHERE is_active = 1 AND role = 'admin' ORDER BY id ASC LIMIT 1"
+        'SELECT a.id, a.username
+         FROM admin_google_accounts g
+         INNER JOIN admins a ON a.id = g.admin_id
+         WHERE g.google_email = ? AND a.is_active = 1
+         LIMIT 1'
     );
-    if ($adminStmt && $adminStmt->execute()) {
-        $adminRow = $adminStmt->get_result()->fetch_assoc();
-        $adminStmt->close();
-        if ($adminRow) {
-            $_SESSION['pending_admin_id'] = (int) $adminRow['id'];
-            $_SESSION['pending_admin_username'] = (string) $adminRow['username'];
-            $_SESSION['pending_admin_token'] = bin2hex(random_bytes(32));
-            $bridgeExpiry = date('Y-m-d H:i:s', time() + 90);
-            $bridgeStatement = $conn->prepare(
-                'INSERT INTO account_sessions (account_id, session_token, expires_at) VALUES (?, ?, ?)'
-            );
-            if ($bridgeStatement) {
-                $bridgeStatement->bind_param(
-                    'iss',
-                    $userId,
-                    $_SESSION['pending_admin_token'],
-                    $bridgeExpiry
-                );
-                $bridgeStatement->execute();
-                $bridgeStatement->close();
-            }
-            $redirect = '../admin/google-bridge.php?token=' . rawurlencode($_SESSION['pending_admin_token']);
+    if ($adminStmt) {
+        $adminStmt->bind_param('s', $googleEmail);
+        if ($adminStmt->execute()) {
+            $adminRow = $adminStmt->get_result()->fetch_assoc();
         }
+        $adminStmt->close();
+    }
+
+    if (!$adminRow && in_array($googleEmail, $adminEmails, true)) {
+        $fallbackStmt = $conn->prepare(
+            "SELECT id, username FROM admins WHERE is_active = 1 AND role = 'admin' ORDER BY id ASC LIMIT 1"
+        );
+        if ($fallbackStmt && $fallbackStmt->execute()) {
+            $adminRow = $fallbackStmt->get_result()->fetch_assoc();
+            $fallbackStmt->close();
+        }
+    }
+
+    if ($adminRow) {
+        $_SESSION['pending_admin_id'] = (int) $adminRow['id'];
+        $_SESSION['pending_admin_username'] = (string) $adminRow['username'];
+        $_SESSION['pending_admin_token'] = bin2hex(random_bytes(32));
+        $bridgeExpiry = date('Y-m-d H:i:s', time() + 90);
+        $bridgeStatement = $conn->prepare(
+            'INSERT INTO account_sessions (account_id, session_token, expires_at) VALUES (?, ?, ?)'
+        );
+        if ($bridgeStatement) {
+            $bridgeStatement->bind_param(
+                'iss',
+                $userId,
+                $_SESSION['pending_admin_token'],
+                $bridgeExpiry
+            );
+            $bridgeStatement->execute();
+            $bridgeStatement->close();
+        }
+        $redirect = '../admin/google-bridge.php?token=' . rawurlencode($_SESSION['pending_admin_token']);
     }
 }
 

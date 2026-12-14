@@ -559,6 +559,14 @@ endif;
                     <img src="../img/canadia.png" alt="Canadia Bank" onerror="this.style.display='none'">
                     <span>Canadia</span>
                 </div>
+                <div class="bank-cyber-chip">
+                    <i class="fab fa-cc-visa" style="font-size:24px;color:#1a1f71"></i>
+                    <span>Visa</span>
+                </div>
+                <div class="bank-cyber-chip">
+                    <i class="fab fa-cc-mastercard" style="font-size:24px;color:#eb001b"></i>
+                    <span>Mastercard</span>
+                </div>
             </div>
             <div style="font-size: 12.5px; color: var(--app-label-tertiary); padding-top: 18px;">
                 &copy; <?php echo date('Y'); ?> <?php echo htmlspecialchars($storeName, ENT_QUOTES, 'UTF-8'); ?> • All rights reserved.

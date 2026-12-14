@@ -118,6 +118,40 @@ if (!function_exists('ensureAccountLoginHistorySchema')) {
     }
 }
 
+if (!function_exists('ensureAccountPaymentMethodsSchema')) {
+    function ensureAccountPaymentMethodsSchema(mysqli $connection): bool
+    {
+        $customerColumn = $connection->query("SHOW COLUMNS FROM account LIKE 'stripe_customer_id'");
+        if ($customerColumn && $customerColumn->num_rows === 0) {
+            if (!$connection->query("ALTER TABLE account ADD stripe_customer_id VARCHAR(255) NULL DEFAULT NULL")) {
+                error_log('Could not add Stripe customer column: ' . $connection->error);
+                return false;
+            }
+        }
+        $table = "CREATE TABLE IF NOT EXISTS account_payment_methods (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            account_id INT NOT NULL,
+            provider VARCHAR(32) NOT NULL DEFAULT 'stripe',
+            provider_card_token VARCHAR(255) NOT NULL,
+            card_brand VARCHAR(32) NOT NULL DEFAULT '',
+            card_last4 VARCHAR(4) NOT NULL DEFAULT '',
+            card_exp_month TINYINT UNSIGNED NULL DEFAULT NULL,
+            card_exp_year SMALLINT UNSIGNED NULL DEFAULT NULL,
+            is_default TINYINT(1) NOT NULL DEFAULT 0,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            PRIMARY KEY (id),
+            UNIQUE KEY uq_account_card_token (account_id, provider_card_token),
+            KEY idx_account_payment_default (account_id, is_default)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci";
+        if (!$connection->query($table)) {
+            error_log('Could not create account payment methods table: ' . $connection->error);
+            return false;
+        }
+        return true;
+    }
+}
+
 if (!function_exists('ensureAccountSessionTrackingSchema')) {
     function ensureAccountSessionTrackingSchema(mysqli $connection): bool
     {

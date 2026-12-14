@@ -141,6 +141,21 @@ LOCK TABLES `admin_sessions` WRITE;
 INSERT INTO `admin_sessions` (`id`, `admin_id`, `session_hash`, `ip_address`, `user_agent`, `created_at`, `last_seen_at`, `expires_at`) VALUES (1,154,'482677a0f1af5b3768e821752502cf9b4ab198e5ead2e4e01c6b959b23d14843','::1','Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36','2026-11-02 03:53:35','2026-11-02 05:24:49','2026-11-02 22:53:35');
 /*!40000 ALTER TABLE `admin_sessions` ENABLE KEYS */;
 UNLOCK TABLES;
+DROP TABLE IF EXISTS `admin_google_accounts`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!40101 SET character_set_client = utf8 */;
+CREATE TABLE `admin_google_accounts` (
+  `id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  `admin_id` int(11) NOT NULL,
+  `google_email` varchar(255) NOT NULL,
+  `created_at` timestamp NOT NULL DEFAULT current_timestamp(),
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_admin_google_email` (`google_email`),
+  UNIQUE KEY `uq_admin_google_account` (`admin_id`,`google_email`),
+  KEY `idx_admin_google_admin` (`admin_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+
 DROP TABLE IF EXISTS `admins`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!40101 SET character_set_client = utf8 */;

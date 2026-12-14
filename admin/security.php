@@ -135,6 +135,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } elseif ($operation === 'create_admin') {
         $username = is_string($_POST['username'] ?? null) ? trim($_POST['username']) : '';
         $password = $_POST['new_password'] ?? '';
+        $googleEmail = is_string($_POST['google_email'] ?? null) ? strtolower(trim($_POST['google_email'])) : '';
         $role = is_string($_POST['role'] ?? null) ? $_POST['role'] : 'staff';
         $permissions = securityPermissionsFromPost($allowedPermissions);
         if (
@@ -144,8 +145,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             || strlen($password) > 255
             || !in_array($role, ['admin', 'staff'], true)
             || ($role === 'staff' && !$permissions)
+            || ($googleEmail !== '' && filter_var($googleEmail, FILTER_VALIDATE_EMAIL) === false)
         ) {
-            $errorMessage = 'Enter a valid username, a password of at least 12 characters, and permissions for Staff.';
+            $errorMessage = 'Enter a valid username, a password of at least 12 characters, optional valid Gmail address, and permissions for Staff.';
         } else {
             $permissionJson = $role === 'admin' ? null : json_encode($permissions);
             $save = $conn->prepare('INSERT INTO admins (username, password, role, permissions, is_active) VALUES (?, ?, ?, ?, 1)');
@@ -161,7 +163,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $newAdminId = $saved ? (int) $conn->insert_id : null;
                 $saveError = $save->errno;
                 $save->close();
-                $auditSaved = $saved && adminWriteAudit($conn, 'admin_created', $newAdminId, null, ['username' => $username, 'role' => $role, 'permissions' => $permissions]);
+                $googleLinked = true;
+                if ($saved && $newAdminId !== null && $googleEmail !== '') {
+                    $googleLink = $conn->prepare('INSERT INTO admin_google_accounts (admin_id, google_email) VALUES (?, ?)');
+                    if (!$googleLink) {
+                        $googleLinked = false;
+                    } else {
+                        $googleLink->bind_param('is', $newAdminId, $googleEmail);
+                        $googleLinked = $googleLink->execute();
+                        $saveError = $googleLink->errno ?: $saveError;
+                        $googleLink->close();
+                    }
+                }
+                $auditSaved = $saved && $googleLinked && adminWriteAudit($conn, 'admin_created', $newAdminId, null, ['username' => $username, 'role' => $role, 'permissions' => $permissions, 'google_email' => $googleEmail]);
                 if ($auditSaved && $conn->commit()) {
                     securityRedirect('Admin account created.');
                 }
@@ -228,6 +242,101 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
             }
         }
+    } elseif ($operation === 'add_google_account') {
+        $targetId = filter_var($_POST['admin_id'] ?? null, FILTER_VALIDATE_INT);
+        $googleEmail = is_string($_POST['google_email'] ?? null) ? strtolower(trim($_POST['google_email'])) : '';
+        if (!$targetId || $targetId < 1 || filter_var($googleEmail, FILTER_VALIDATE_EMAIL) === false) {
+            $errorMessage = 'Choose an admin account and enter a valid Gmail address.';
+        } else {
+            $lookup = $conn->prepare('SELECT id, username, is_active FROM admins WHERE id = ? LIMIT 1');
+            if (!$lookup) {
+                $errorMessage = 'Could not load the admin account.';
+            } else {
+                $lookup->bind_param('i', $targetId);
+                $lookup->execute();
+                $target = $lookup->get_result()->fetch_assoc();
+                $lookup->close();
+                if (!$target) {
+                    $errorMessage = 'Admin account not found.';
+                } elseif ((int) $target['is_active'] !== 1) {
+                    $errorMessage = 'Activate the admin account before linking a Google account.';
+                } else {
+                    $save = $conn->prepare('INSERT INTO admin_google_accounts (admin_id, google_email) VALUES (?, ?)');
+                    if (!$save || !$conn->begin_transaction()) {
+                        if ($save) {
+                            $save->close();
+                        }
+                        $errorMessage = 'Could not link the Google account.';
+                    } else {
+                        $save->bind_param('is', $targetId, $googleEmail);
+                        $saved = $save->execute();
+                        $saveError = $save->errno;
+                        $save->close();
+                        $auditSaved = $saved && adminWriteAudit(
+                            $conn,
+                            'google_account_added',
+                            $targetId,
+                            null,
+                            ['google_email' => $googleEmail]
+                        );
+                        if ($auditSaved && $conn->commit()) {
+                            securityRedirect('Google account linked to ' . (string) $target['username'] . '.');
+                        }
+                        $conn->rollback();
+                        $errorMessage = $saveError === 1062
+                            ? 'That Google account is already linked to an admin.'
+                            : 'Could not link the Google account and save the security audit.';
+                    }
+                }
+            }
+        }
+    } elseif ($operation === 'remove_google_account') {
+        $googleAccountId = filter_var($_POST['google_account_id'] ?? null, FILTER_VALIDATE_INT);
+        if (!$googleAccountId || $googleAccountId < 1) {
+            $errorMessage = 'Choose a valid Google account link.';
+        } else {
+            $lookup = $conn->prepare(
+                'SELECT g.id, g.admin_id, g.google_email, a.username
+                 FROM admin_google_accounts g
+                 INNER JOIN admins a ON a.id = g.admin_id
+                 WHERE g.id = ? LIMIT 1'
+            );
+            if (!$lookup) {
+                $errorMessage = 'Could not load the Google account link.';
+            } else {
+                $lookup->bind_param('i', $googleAccountId);
+                $lookup->execute();
+                $target = $lookup->get_result()->fetch_assoc();
+                $lookup->close();
+                if (!$target) {
+                    securityRedirect('That Google account link is already removed.');
+                } else {
+                    $delete = $conn->prepare('DELETE FROM admin_google_accounts WHERE id = ?');
+                    if (!$delete || !$conn->begin_transaction()) {
+                        if ($delete) {
+                            $delete->close();
+                        }
+                        $errorMessage = 'Could not remove the Google account.';
+                    } else {
+                        $delete->bind_param('i', $googleAccountId);
+                        $deleted = $delete->execute();
+                        $delete->close();
+                        $auditSaved = $deleted && adminWriteAudit(
+                            $conn,
+                            'google_account_removed',
+                            (int) $target['admin_id'],
+                            ['google_email' => $target['google_email']],
+                            null
+                        );
+                        if ($auditSaved && $conn->commit()) {
+                            securityRedirect('Google account removed from ' . (string) $target['username'] . '.');
+                        }
+                        $conn->rollback();
+                        $errorMessage = 'Could not remove the Google account and save the security audit.';
+                    }
+                }
+            }
+        }
     } elseif ($operation === 'revoke_session') {
         $sessionId = filter_var($_POST['session_id'] ?? null, FILTER_VALIDATE_INT);
         if (!$sessionId || $sessionId < 1) {
@@ -282,6 +391,18 @@ $adminResult = $conn->query('SELECT id, username, role, permissions, is_active F
 if ($adminResult) {
     while ($row = $adminResult->fetch_assoc()) {
         $admins[] = $row;
+    }
+}
+$googleAccounts = [];
+$googleAccountResult = $conn->query(
+    'SELECT g.id, g.admin_id, g.google_email, g.created_at, a.username
+     FROM admin_google_accounts g
+     INNER JOIN admins a ON a.id = g.admin_id
+     ORDER BY a.username ASC, g.google_email ASC'
+);
+if ($googleAccountResult) {
+    while ($row = $googleAccountResult->fetch_assoc()) {
+        $googleAccounts[] = $row;
     }
 }
 $sessions = [];
@@ -359,10 +480,53 @@ header('Cache-Control: no-store, private');
             <input type="hidden" name="csrf_token" value="<?= securityEscape($csrfToken) ?>"><input type="hidden" name="operation" value="create_admin">
             <label>Username<input class="operation-input" name="username" minlength="3" maxlength="100" pattern="[A-Za-z0-9._-]+" autocomplete="off" required></label>
             <label>Temporary password<input class="operation-input" type="password" name="new_password" minlength="12" maxlength="255" autocomplete="new-password" required></label>
+            <label>Google/Gmail address <span>(optional)</span><input class="operation-input" type="email" name="google_email" maxlength="255" autocomplete="email" placeholder="name@gmail.com"></label>
             <label>Role<select class="operation-input" name="role"><option value="staff">Staff</option><option value="admin">Admin</option></select></label>
             <fieldset><legend>Staff permissions</legend><?php foreach ($allowedPermissions as $permission => $label): ?><label><input type="checkbox" name="permissions[]" value="<?= securityEscape($permission) ?>"><?= securityEscape($label) ?></label><?php endforeach; ?></fieldset>
             <button class="operation-button" type="submit">Create account</button>
         </form>
+    </section>
+
+    <section class="operations-section">
+        <div class="operations-section-heading"><div><h2>Google account links</h2><p>Link one or more Gmail accounts to an existing admin or staff account.</p></div></div>
+        <form class="security-create-form" method="post">
+            <input type="hidden" name="csrf_token" value="<?= securityEscape($csrfToken) ?>">
+            <input type="hidden" name="operation" value="add_google_account">
+            <label>Admin account
+                <select class="operation-input" name="admin_id" required>
+                    <option value="">Choose account</option>
+                    <?php foreach ($admins as $admin): ?>
+                        <?php if ((int) $admin['is_active'] === 1): ?>
+                            <option value="<?= (int) $admin['id'] ?>"><?= securityEscape((string) $admin['username']) ?> · <?= securityEscape((string) $admin['role']) ?></option>
+                        <?php endif; ?>
+                    <?php endforeach; ?>
+                </select>
+            </label>
+            <label>Gmail address<input class="operation-input" type="email" name="google_email" maxlength="255" autocomplete="email" placeholder="name@gmail.com" required></label>
+            <button class="operation-button" type="submit">Link Google account</button>
+        </form>
+
+        <div class="operations-table-wrap"><table class="operations-table">
+            <thead><tr><th>Account</th><th>Gmail address</th><th>Linked</th><th>Action</th></tr></thead>
+            <tbody>
+            <?php foreach ($googleAccounts as $googleAccount): ?>
+                <tr>
+                    <td><?= securityEscape((string) $googleAccount['username']) ?></td>
+                    <td><?= securityEscape((string) $googleAccount['google_email']) ?></td>
+                    <td><?= securityEscape((string) $googleAccount['created_at']) ?></td>
+                    <td>
+                        <form method="post">
+                            <input type="hidden" name="csrf_token" value="<?= securityEscape($csrfToken) ?>">
+                            <input type="hidden" name="operation" value="remove_google_account">
+                            <input type="hidden" name="google_account_id" value="<?= (int) $googleAccount['id'] ?>">
+                            <button class="operation-button operation-button-danger" type="submit">Remove</button>
+                        </form>
+                    </td>
+                </tr>
+            <?php endforeach; ?>
+            <?php if (!$googleAccounts): ?><tr><td colspan="4">No Google accounts linked.</td></tr><?php endif; ?>
+            </tbody>
+        </table></div>
     </section>
     <?php endif; ?>
 

@@ -55,7 +55,7 @@ async function signInWithGoogle() {
         const messages = {
             'auth/operation-not-allowed': 'Google is disabled in Firebase. Enable Google sign-in first.',
             'auth/configuration-not-found': 'Google sign-in is not configured for this Firebase project.',
-            'auth/unauthorized-domain': 'Add localhost to Firebase Authorized domains.',
+            'auth/unauthorized-domain': 'Add localhost and 127.0.0.1 to Firebase Authorized domains.',
             'auth/popup-blocked': 'Allow popups for localhost and try again.',
             'auth/popup-closed-by-user': 'Google sign-in was cancelled.'
         };

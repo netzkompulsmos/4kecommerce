@@ -64,6 +64,17 @@ Successful Google sign-ins are also recorded in `account_login_history`. The tab
 4. You should be redirected to Google's login page
 5. After successful authentication, you'll be redirected back to your profile page
 
+### Localhost Firebase domain setup
+
+When using Firebase popup authentication, add both of these domains in the Firebase Console:
+
+1. Open **Authentication** > **Settings** > **Authorized domains**
+2. Add `localhost`
+3. If the app is opened through the loopback address, also add `127.0.0.1`
+4. Use `http://localhost:8000/home/` for local testing when the server runs on port 8000
+
+Do not include `http://`, a port, or a path in an Authorized domain entry.
+
 ## 📁 Files Created
 
 ### API Files

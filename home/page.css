@@ -616,6 +616,29 @@ body {
     }
 }
 
+@media (min-width: 861px) and (max-width: 1030px) {
+    .mobile-menu-drawer:not([hidden]) {
+        display: flex !important;
+        position: fixed;
+        top: 70px;
+        left: 16px;
+        right: 16px;
+        z-index: 999;
+        background: var(--app-surface);
+        backdrop-filter: var(--glass-blur);
+        -webkit-backdrop-filter: var(--glass-blur);
+        border: 1px solid var(--app-border);
+        border-radius: var(--radius-xl);
+        padding: 16px;
+        box-shadow: var(--modal-shadow);
+        flex-direction: column;
+        gap: 8px;
+        animation: drawerSlideDown 0.24s var(--ease-apple) forwards;
+        max-height: calc(100vh - 82px);
+        overflow-y: auto;
+    }
+}
+
 @keyframes drawerSlideDown {
     from { opacity: 0; transform: translateY(-10px); }
     to { opacity: 1; transform: translateY(0); }
@@ -2358,5 +2381,97 @@ body {
 
     .nav-actions > .customer-orders-widget {
         display: none;
+    }
+}
+
+/* Responsive storefront and checkout polish */
+@media (min-width: 861px) and (max-width: 1180px) {
+    .app-content-layer {
+        padding-inline: 24px;
+    }
+
+    .hero-centerpiece {
+        grid-template-columns: minmax(0, 1.15fr) minmax(280px, .85fr);
+    }
+
+    .cyber-cards-matrix {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 860px) {
+    .app-content-layer {
+        padding-inline: 12px;
+    }
+
+    .cyber-nav-container {
+        padding-inline: 8px;
+    }
+
+    .hero-centerpiece {
+        grid-template-columns: 1fr;
+        width: calc(100vw - 24px);
+        padding: 26px 18px;
+    }
+
+    .cyber-cards-matrix {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 12px;
+        padding-inline: 12px;
+    }
+
+    .cyber-card {
+        min-width: 0;
+    }
+
+    .cyber-trust-grid,
+    .bank-capsules-row {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .bank-cyber-chip {
+        min-width: 0;
+    }
+}
+
+@media (max-width: 520px) {
+    .app-content-layer {
+        padding-inline: 8px;
+    }
+
+    .hero-centerpiece {
+        width: calc(100vw - 16px);
+        border-radius: 20px;
+        padding: 22px 16px;
+    }
+
+    .hero-centerpiece h2,
+    .catalog-heading h2 {
+        overflow-wrap: anywhere;
+    }
+
+    .cyber-cards-matrix {
+        grid-template-columns: 1fr;
+        gap: 12px;
+        padding-inline: 8px;
+    }
+
+    .cyber-trust-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .bank-capsules-row {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+    }
+
+    .bank-cyber-chip {
+        height: 46px;
+        padding-inline: 8px;
+    }
+
+    .cyber-footer {
+        border-radius: 20px;
+        padding: 24px 14px;
     }
 }
