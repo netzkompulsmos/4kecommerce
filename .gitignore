@@ -1,6 +1,2 @@
-
-.env
-.env.*
-!.env.example
 .vscode/
 node_modules/
