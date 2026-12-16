@@ -540,7 +540,7 @@ endif;
             <p>ទទួលការទូទាត់រហ័សតាមរយៈប្រព័ន្ធ KHQR និងគ្រប់ធនាគារក្នុងប្រទេសកម្ពុជា</p>
             <div class="bank-capsules-row">
                 <div class="bank-cyber-chip">
-                    <img src="../img/khqr.png" alt="KHQR" onerror="this.style.display='none'">
+                    <img src="../img/khqr.png?v=<?php echo filemtime(__DIR__ . '/../img/khqr.png'); ?>" alt="KHQR" onerror="this.style.display='none'">
                     <span>Bakong KHQR</span>
                 </div>
                 <div class="bank-cyber-chip">
@@ -615,7 +615,7 @@ endif;
                 </div>
 
                 <div class="qr-cyber-frame">
-                    <img src="../img/khqr.png" alt="KHQR Payment" onerror="this.src='./logo/icon.png'">
+                    <img src="../img/khqr.png?v=<?php echo filemtime(__DIR__ . '/../img/khqr.png'); ?>" alt="KHQR Payment" onerror="this.src='./logo/icon.png'">
                 </div>
 
                 <form class="checkout-order-form" id="checkoutOrderForm" action="../api/telegram-order.php" method="post" enctype="multipart/form-data">

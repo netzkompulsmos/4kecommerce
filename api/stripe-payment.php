@@ -44,6 +44,69 @@ if (!$cartItems) {
     stripeRespond(409, ['success' => false, 'message' => 'Your cart is empty.']);
 }
 
+$savedCardId = filter_var($body['saved_card_id'] ?? null, FILTER_VALIDATE_INT);
+if (!ensureAccountPaymentMethodsSchema($conn)) {
+    stripeRespond(500, ['success' => false, 'message' => 'Saved card storage is temporarily unavailable.']);
+}
+$accountId = (int) $currentUser['id'];
+$savedCardCount = $conn->prepare(
+    'SELECT COUNT(*) AS card_count FROM account_payment_methods WHERE account_id = ? AND provider = "stripe"'
+);
+if (!$savedCardCount) {
+    error_log('Could not prepare Stripe saved card count.');
+    stripeRespond(500, ['success' => false, 'message' => 'Could not check your saved cards.']);
+}
+$savedCardCount->bind_param('i', $accountId);
+if (!$savedCardCount->execute()) {
+    $savedCardCount->close();
+    error_log('Could not query Stripe saved cards.');
+    stripeRespond(500, ['success' => false, 'message' => 'Could not check your saved cards.']);
+}
+$hasSavedCard = (int) ($savedCardCount->get_result()->fetch_assoc()['card_count'] ?? 0) > 0;
+$savedCardCount->close();
+if (!$hasSavedCard) {
+    stripeRespond(409, ['success' => false, 'message' => 'Add a card before starting card checkout.']);
+}
+
+if ($savedCardId !== false && $savedCardId !== null) {
+    $savedCardLookup = $conn->prepare(
+        'SELECT id FROM account_payment_methods
+         WHERE id = ? AND account_id = ? AND provider = "stripe" LIMIT 1'
+    );
+    if (!$savedCardLookup) {
+        error_log('Could not prepare Stripe saved card lookup.');
+        stripeRespond(500, ['success' => false, 'message' => 'Could not verify the selected card.']);
+    }
+    $savedCardLookup->bind_param('ii', $savedCardId, $accountId);
+    if (!$savedCardLookup->execute()) {
+        $savedCardLookup->close();
+        error_log('Could not verify selected Stripe saved card.');
+        stripeRespond(500, ['success' => false, 'message' => 'Could not verify the selected card.']);
+    }
+    $savedCardExists = $savedCardLookup->get_result()->fetch_assoc();
+    $savedCardLookup->close();
+    if (!$savedCardExists) {
+        stripeRespond(403, ['success' => false, 'message' => 'The selected saved card is not available.']);
+    }
+}
+
+$customerLookup = $conn->prepare('SELECT stripe_customer_id FROM account WHERE id = ? LIMIT 1');
+if (!$customerLookup) {
+    error_log('Could not prepare Stripe customer lookup.');
+    stripeRespond(500, ['success' => false, 'message' => 'Could not access your saved card customer.']);
+}
+$customerLookup->bind_param('i', $accountId);
+if (!$customerLookup->execute()) {
+    $customerLookup->close();
+    error_log('Could not query Stripe customer ID.');
+    stripeRespond(500, ['success' => false, 'message' => 'Could not access your saved card customer.']);
+}
+$customerId = trim((string) ($customerLookup->get_result()->fetch_assoc()['stripe_customer_id'] ?? ''));
+$customerLookup->close();
+if ($customerId === '') {
+    stripeRespond(409, ['success' => false, 'message' => 'Add a card before starting card checkout.']);
+}
+
 $customerName = trim((string) ($body['customer_name'] ?? ''));
 $phoneNumber = trim((string) ($body['phone_number'] ?? ''));
 $location = trim((string) ($body['location'] ?? ''));
@@ -86,7 +149,7 @@ $_SESSION['stripe_pending_checkout'] = [
 $post = [
     'mode' => 'payment',
     'allowed_payment_method_types[0]' => 'card',
-    'customer_email' => (string) ($currentUser['email'] ?? ''),
+    'customer' => $customerId,
     'ui_mode' => 'embedded_page',
     'redirect_on_completion' => 'always',
     'return_url' => $baseUrl . '/api/stripe-success.php?session_id={CHECKOUT_SESSION_ID}',
@@ -116,7 +179,7 @@ $curlError = curl_error($curl);
 curl_close($curl);
 
 $payload = is_string($response) ? json_decode($response, true) : null;
-if ($httpCode < 200 || $httpCode >= 300 || !is_array($payload) || empty($payload['url'])) {
+if ($httpCode < 200 || $httpCode >= 300 || !is_array($payload) || empty($payload['client_secret'])) {
     $message = is_array($payload['error'] ?? null) ? (string) ($payload['error']['message'] ?? '') : '';
     stripeRespond($httpCode === 0 ? 502 : $httpCode, [
         'success' => false,
@@ -125,6 +188,7 @@ if ($httpCode < 200 || $httpCode >= 300 || !is_array($payload) || empty($payload
 }
 
 $_SESSION['stripe_checkout_session_id'] = (string) $payload['id'];
+unset($_SESSION['pending_saved_card_checkout']);
 stripeRespond(200, [
     'success' => true,
     'client_secret' => (string) ($payload['client_secret'] ?? ''),

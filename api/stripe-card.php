@@ -107,7 +107,7 @@ $response = curl_exec($curl);
 $httpCode = (int) curl_getinfo($curl, CURLINFO_HTTP_CODE);
 curl_close($curl);
 $session = is_string($response) ? json_decode($response, true) : null;
-if ($httpCode < 200 || $httpCode >= 300 || !is_array($session) || empty($session['url'])) {
+if ($httpCode < 200 || $httpCode >= 300 || !is_array($session) || empty($session['client_secret'])) {
     $stripeMessage = is_array($session['error'] ?? null)
         ? trim((string) ($session['error']['message'] ?? ''))
         : '';

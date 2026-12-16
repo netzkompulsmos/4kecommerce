@@ -588,6 +588,43 @@ $currentUser = $user;
             .stripe-card-modal-card { width: calc(100vw - 16px); max-height: calc(100vh - 16px); border-radius: 16px; }
             .stripe-card-modal-body { min-height: calc(100vh - 72px); max-height: calc(100vh - 72px); }
         }
+        #stripeCardModal {
+            z-index: 11000;
+            background: rgba(7, 12, 24, .74);
+            backdrop-filter: none;
+            -webkit-backdrop-filter: none;
+        }
+        #stripeCardModal .stripe-card-modal-card {
+            display: flex;
+            flex-direction: column;
+            width: min(460px, calc(100vw - 32px));
+            max-height: calc(100dvh - 40px);
+        }
+        #stripeCardModal .stripe-card-modal-body {
+            flex: 0 1 auto;
+            height: min(620px, calc(100dvh - 112px));
+            min-height: min(380px, calc(100dvh - 112px));
+            max-height: calc(100dvh - 112px);
+            overflow-y: auto;
+        }
+        #stripeCardModal .stripe-card-modal-status {
+            min-height: min(380px, calc(100dvh - 112px));
+        }
+        @media(max-width:520px){
+            #stripeCardModal { padding: 8px; }
+            #stripeCardModal .stripe-card-modal-card {
+                width: min(460px, calc(100vw - 16px));
+                max-height: calc(100dvh - 16px);
+            }
+            #stripeCardModal .stripe-card-modal-body {
+                height: min(600px, calc(100dvh - 100px));
+                min-height: min(360px, calc(100dvh - 100px));
+                max-height: calc(100dvh - 100px);
+            }
+            #stripeCardModal .stripe-card-modal-status {
+                min-height: min(360px, calc(100dvh - 100px));
+            }
+        }
         @media(max-width:520px){
             .saved-card-item {
                 grid-template-columns: 42px minmax(0, 1fr);
@@ -1095,6 +1132,9 @@ $currentUser = $user;
         const modal = document.getElementById("stripeCardModal");
         const modalBody = document.getElementById("stripeCardModalBody");
         let embeddedCheckout = null;
+        if (modal && modal.parentElement !== document.body) {
+            document.body.appendChild(modal);
+        }
         if (!button || !status) return;
 
         const closeModal = () => {
@@ -1145,6 +1185,12 @@ $currentUser = $user;
                 button.disabled = false;
             }
         });
+        const pageUrl = new URL(window.location.href);
+        if (pageUrl.searchParams.get("add_card") === "1") {
+            pageUrl.searchParams.delete("add_card");
+            window.history.replaceState(null, "", pageUrl);
+            button.click();
+        }
     })();
     </script>
     <script>

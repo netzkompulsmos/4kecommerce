@@ -6,7 +6,53 @@
     const form = modal?.querySelector('[data-cart-checkout-form]');
     const statusElement = modal?.querySelector('[data-cart-status]');
     const payButton = modal?.querySelector('[data-cart-pay-all]');
+    const khqrImage = modal?.querySelector('[data-khqr-image]');
+    const khqrTimer = modal?.querySelector('[data-khqr-timer]');
+    const khqrCountdown = modal?.querySelector('[data-khqr-countdown]');
+    const khqrExpired = modal?.querySelector('[data-khqr-expired]');
+    const khqrReopen = modal?.querySelector('[data-khqr-reopen]');
     let cartState = { items: [], subtotal: 0, currency: '$', csrf_token: '' };
+    let resumeCheckoutHandled = false;
+    let khqrTimerId = null;
+
+    function resetKhqrDisplay() {
+        if (khqrImage) khqrImage.hidden = false;
+        if (khqrTimer) khqrTimer.hidden = false;
+        if (khqrCountdown) khqrCountdown.textContent = '02:00';
+        if (khqrExpired) khqrExpired.hidden = true;
+        if (khqrReopen) khqrReopen.hidden = true;
+    }
+
+    function stopKhqrTimer(resetDisplay = false) {
+        if (khqrTimerId !== null) {
+            window.clearInterval(khqrTimerId);
+            khqrTimerId = null;
+        }
+        if (resetDisplay) resetKhqrDisplay();
+    }
+
+    function startKhqrTimer() {
+        if (!modal || modal.hidden || !khqrImage) return;
+        stopKhqrTimer(true);
+        const expiresAt = Date.now() + 2 * 60 * 1000;
+        const updateCountdown = () => {
+            const remainingSeconds = Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000));
+            const minutes = Math.floor(remainingSeconds / 60);
+            const seconds = remainingSeconds % 60;
+            if (khqrCountdown) {
+                khqrCountdown.textContent = `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+            }
+            if (remainingSeconds === 0) {
+                stopKhqrTimer();
+                if (khqrImage) khqrImage.hidden = true;
+                if (khqrTimer) khqrTimer.hidden = true;
+                if (khqrExpired) khqrExpired.hidden = false;
+                if (khqrReopen) khqrReopen.hidden = false;
+            }
+        };
+        updateCountdown();
+        khqrTimerId = window.setInterval(updateCountdown, 1000);
+    }
 
     function updatePaymentMethod() {
         if (!form) return;
@@ -21,6 +67,11 @@
         if (cardRequired) cardRequired.hidden = !cardSelected || cardEnabled;
         if (khqrPanel) khqrPanel.hidden = cardSelected;
         if (receiptInput) receiptInput.required = !cardSelected;
+        if (cardSelected) {
+            stopKhqrTimer(true);
+        } else if (modal && !modal.hidden) {
+            startKhqrTimer();
+        }
         if (payButton) {
             payButton.innerHTML = cardSelected
                 ? '<i class="fas fa-credit-card"></i> Pay securely with card'
@@ -30,6 +81,7 @@
     form?.addEventListener('change', event => {
         if (event.target?.name === 'payment_method') updatePaymentMethod();
     });
+    khqrReopen?.addEventListener('click', startKhqrTimer);
     updatePaymentMethod();
 
     const escapeHtml = value => String(value ?? '')
@@ -50,6 +102,45 @@
         if (!response.ok || !payload.success) throw new Error(payload.message || 'Could not update cart.');
         cartState = payload;
         renderCart();
+        if (!action) resumePendingCardCheckout(payload.resume_checkout);
+    }
+
+    function resumePendingCardCheckout(pendingCheckout) {
+        if (resumeCheckoutHandled) return;
+        const resumeUrl = new URL(window.location.href);
+        if (resumeUrl.searchParams.get('resume_card_checkout') !== '1') return;
+        resumeCheckoutHandled = true;
+        resumeUrl.searchParams.delete('resume_card_checkout');
+        window.history.replaceState(null, '', resumeUrl);
+
+        if (!pendingCheckout || !cartState.items?.length || !form) {
+            openCart();
+            if (statusElement) statusElement.textContent = 'Could not resume your checkout. Please review your cart and try again.';
+            return;
+        }
+
+        const savedCardOption = form.querySelector('input[name="payment_method"][data-saved-card-id]');
+        if (!savedCardOption) {
+            openCart();
+            if (statusElement) statusElement.textContent = 'Your card was not saved. Add a card from your profile, then try checkout again.';
+            return;
+        }
+
+        form.elements.customer_name.value = pendingCheckout.customer_name;
+        form.elements.phone_number.value = pendingCheckout.phone_number;
+        form.elements.location.value = pendingCheckout.location;
+        form.elements.location_details.value = pendingCheckout.location_details;
+        savedCardOption.checked = true;
+        updatePaymentMethod();
+        openCart();
+
+        window.requestAnimationFrame(() => {
+            if (typeof form.requestSubmit === 'function') {
+                form.requestSubmit();
+            } else {
+                form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+            }
+        });
     }
 
     function renderCart() {
@@ -83,12 +174,14 @@
         if (!modal) return;
         modal.hidden = false;
         document.body.style.overflow = 'hidden';
+        if (form?.elements.payment_method?.value === 'khqr') startKhqrTimer();
     }
 
     function closeCart() {
         if (!modal) return;
         modal.hidden = true;
         document.body.style.overflow = '';
+        stopKhqrTimer(true);
     }
 
     document.querySelectorAll('[data-open-cart]').forEach(button => button.addEventListener('click', openCart));
@@ -147,6 +240,39 @@
         const selectedPaymentMethod = form.elements.payment_method?.value || 'khqr';
         const receiptInput = form.elements.receipt;
         if (selectedPaymentMethod === 'stripe_card' || selectedPaymentMethod === 'saved_card') {
+            const hasSavedCard = Boolean(form.querySelector('input[name="payment_method"][data-saved-card-id]'));
+            if (!hasSavedCard) {
+                if (form.dataset.stripeCardEnabled !== '1') {
+                    statusElement.textContent = 'Visa/Mastercard checkout is not configured yet.';
+                    return;
+                }
+                payButton.disabled = true;
+                statusElement.textContent = 'Please add a card first. Your cart will resume after setup.';
+                try {
+                    const response = await fetch('../api/prepare-card-checkout.php', {
+                        method: 'POST',
+                        credentials: 'same-origin',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            csrf_token: cartState.csrf_token,
+                            payment_method: selectedPaymentMethod,
+                            customer_name: form.elements.customer_name.value,
+                            phone_number: form.elements.phone_number.value,
+                            location: form.elements.location.value,
+                            location_details: form.elements.location_details.value
+                        })
+                    });
+                    const payload = await response.json();
+                    if (!response.ok || !payload.success) {
+                        throw new Error(payload.message || 'Could not prepare card setup.');
+                    }
+                    window.location.href = '../home/profile.php?add_card=1';
+                } catch (error) {
+                    statusElement.textContent = error.message || 'Could not prepare card setup.';
+                    payButton.disabled = false;
+                }
+                return;
+            }
             payButton.disabled = true;
             statusElement.textContent = 'Opening secure Stripe card checkout...';
             try {

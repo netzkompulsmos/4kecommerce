@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 header('Content-Type: application/json; charset=utf-8');
 
-require_once __DIR__ . '/db.php';
+require_once __DIR__ . '/google-auth.php';
 
 function cartRespond(int $status, array $payload): void
 {
@@ -68,6 +68,26 @@ $subtotal = 0.0;
 foreach ($items as $item) {
     $subtotal += (float) $item['price'] * (int) $item['quantity'];
 }
+$resumeCheckout = null;
+$pendingCheckout = $_SESSION['pending_saved_card_checkout'] ?? null;
+if (is_array($pendingCheckout)) {
+    if ((int) ($pendingCheckout['expires_at'] ?? 0) <= time()) {
+        unset($_SESSION['pending_saved_card_checkout']);
+    } elseif ($items) {
+        $currentUser = getCurrentUser($conn);
+        if (
+            $currentUser !== null
+            && (int) ($pendingCheckout['account_id'] ?? 0) === (int) $currentUser['id']
+        ) {
+            $resumeCheckout = [
+                'customer_name' => (string) ($pendingCheckout['customer_name'] ?? ''),
+                'phone_number' => (string) ($pendingCheckout['phone_number'] ?? ''),
+                'location' => (string) ($pendingCheckout['location'] ?? ''),
+                'location_details' => (string) ($pendingCheckout['location_details'] ?? ''),
+            ];
+        }
+    }
+}
 $currency = '$';
 $currencyResult = $conn->query("SELECT setting_value FROM system_settings WHERE setting_name = 'currency_symbol' LIMIT 1");
 if ($currencyResult) {
@@ -84,4 +104,5 @@ cartRespond(200, [
     'subtotal' => $subtotal,
     'currency' => $currency,
     'csrf_token' => $_SESSION['order_csrf_token'],
+    'resume_checkout' => $resumeCheckout,
 ]);

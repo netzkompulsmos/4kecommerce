@@ -55,6 +55,30 @@ if (!$setupIntent || ($setupIntent['status'] ?? '') !== 'succeeded' || $paymentM
     exit;
 }
 
+$accountId = (int) $currentUser['id'];
+$customerLookup = $conn->prepare('SELECT stripe_customer_id FROM account WHERE id = ? LIMIT 1');
+if (!$customerLookup) {
+    error_log('Could not prepare Stripe customer verification.');
+    header('Location: ../home/profile.php?card_error=1');
+    exit;
+}
+$customerLookup->bind_param('i', $accountId);
+if (!$customerLookup->execute()) {
+    $customerLookup->close();
+    error_log('Could not verify Stripe customer for card setup.');
+    header('Location: ../home/profile.php?card_error=1');
+    exit;
+}
+$expectedCustomerId = trim((string) ($customerLookup->get_result()->fetch_assoc()['stripe_customer_id'] ?? ''));
+$customerLookup->close();
+$checkoutCustomerId = is_array($checkout['customer'] ?? null)
+    ? (string) ($checkout['customer']['id'] ?? '')
+    : (string) ($checkout['customer'] ?? '');
+if ($expectedCustomerId === '' || !hash_equals($expectedCustomerId, $checkoutCustomerId)) {
+    header('Location: ../home/profile.php?card_error=1');
+    exit;
+}
+
 $card = is_array($paymentMethod['card'] ?? null) ? $paymentMethod['card'] : null;
 $brand = strtolower((string) ($card['brand'] ?? ''));
 $last4 = (string) ($card['last4'] ?? '');
@@ -66,10 +90,21 @@ if (!ensureAccountPaymentMethodsSchema($conn)) {
     exit;
 }
 
-$accountId = (int) $currentUser['id'];
-$countResult = $conn->prepare('SELECT COUNT(*) AS card_count FROM account_payment_methods WHERE account_id = ?');
+$countResult = $conn->prepare(
+   'SELECT COUNT(*) AS card_count FROM account_payment_methods WHERE account_id = ? AND provider = "stripe"'
+);
+if (!$countResult) {
+    error_log('Could not prepare Stripe saved card count.');
+    header('Location: ../home/profile.php?card_error=1');
+    exit;
+}
 $countResult->bind_param('i', $accountId);
-$countResult->execute();
+if (!$countResult->execute()) {
+    $countResult->close();
+    error_log('Could not query Stripe saved card count.');
+    header('Location: ../home/profile.php?card_error=1');
+    exit;
+}
 $cardCount = (int) ($countResult->get_result()->fetch_assoc()['card_count'] ?? 0);
 $countResult->close();
 $isDefault = $cardCount === 0 ? 1 : 0;
@@ -84,9 +119,28 @@ $save = $conn->prepare(
 );
 if ($save) {
     $save->bind_param('isssiii', $accountId, $paymentMethodId, $brand, $last4, $expMonth, $expYear, $isDefault);
-    $save->execute();
+    $saved = $save->execute();
     $save->close();
+    if (!$saved) {
+        error_log('Could not save Stripe payment method: ' . $conn->error);
+        header('Location: ../home/profile.php?card_error=1');
+        exit;
+    }
+} else {
+    error_log('Could not prepare Stripe payment method save.');
+    header('Location: ../home/profile.php?card_error=1');
+    exit;
 }
 
+$pendingCheckout = $_SESSION['pending_saved_card_checkout'] ?? null;
+if (
+    is_array($pendingCheckout)
+    && (int) ($pendingCheckout['account_id'] ?? 0) === $accountId
+    && (int) ($pendingCheckout['expires_at'] ?? 0) > time()
+    && !empty($_SESSION['cart_items'])
+) {
+    header('Location: ../home/index.php?resume_card_checkout=1');
+    exit;
+}
 header('Location: ../home/profile.php?card_added=1');
 exit;

@@ -28,7 +28,7 @@ if ($isLoggedIn && ensureAccountPaymentMethodsSchema($conn)) {
     $savedCardStatement = $conn->prepare(
         'SELECT id, card_brand, card_last4, card_exp_month, card_exp_year, is_default
          FROM account_payment_methods
-         WHERE account_id = ?
+         WHERE account_id = ? AND provider = "stripe"
          ORDER BY is_default DESC, created_at DESC'
     );
     if ($savedCardStatement) {
@@ -140,8 +140,12 @@ $customerOrdersCsrfToken = $_SESSION['customer_orders_csrf_token'];
     </nav>
 </header>
 
-<div id="mobileMenuDrawer" class="mobile-menu-drawer" hidden>
+<nav id="mobileMenuDrawer" class="mobile-menu-drawer" aria-label="Mobile navigation" hidden>
     <div class="mobile-menu-links">
+        <div class="mobile-menu-heading">
+            <span>4K STORE</span>
+            <span>Explore</span>
+        </div>
         <?php
         $nav_link('home', 'ទំព័រដើម', 'fa-house', $nav_home_url);
         $nav_link('about', 'អំពីយើង', 'fa-circle-info', $nav_about_url);
@@ -162,7 +166,7 @@ $customerOrdersCsrfToken = $_SESSION['customer_orders_csrf_token'];
             <a href="../api/firebase-login.php" class="nav-tab-btn" data-firebase-login style="color: #4285f4;"><i class="fab fa-google"></i> Sign in with Google</a>
         <?php endif; ?>
     </div>
-</div>
+</nav>
 
 <div id="supportFormModal" class="support-form-modal" role="dialog" aria-modal="true" aria-labelledby="supportFormTitle" hidden>
     <button type="button" class="support-form-backdrop" data-support-close aria-label="Close support form"></button>
@@ -284,9 +288,21 @@ $customerOrdersCsrfToken = $_SESSION['customer_orders_csrf_token'];
                 Stripe card checkout is being activated. Visa and Mastercard are protected by 3-D Secure.
             </div>
             <div data-khqr-payment>
-            <label>Payment receipt
-                <input name="receipt" type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,application/pdf" required>
-            </label>
+                <div class="cart-khqr-payment">
+                    <div class="cart-khqr-image" data-khqr-image>
+                        <img src="../img/khqr.png?v=<?php echo filemtime(__DIR__ . '/../img/khqr.png'); ?>" alt="NET NHO KHQR payment code">
+                    </div>
+                    <p class="cart-khqr-timer" data-khqr-timer>
+                        QR display closes in <time data-khqr-countdown>02:00</time>
+                    </p>
+                    <p class="cart-khqr-expired" data-khqr-expired hidden>
+                        QR display closed. Reopen it to get another two minutes.
+                    </p>
+                    <button type="button" class="cart-khqr-reopen" data-khqr-reopen hidden>Show KHQR again</button>
+                </div>
+                <label>Payment receipt
+                    <input name="receipt" type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,application/pdf" required>
+                </label>
             </div>
             <div class="cart-checkout-status" data-cart-status role="status" aria-live="polite"></div>
             <button type="submit" class="cart-pay-all" data-cart-pay-all>
@@ -451,6 +467,13 @@ if (empty($_SESSION['firebase_login_csrf'])) {
 .cart-card-payment i { font-size:22px; }
 .cart-card-payment[hidden],.cart-card-payment-required[hidden] { display:none; }
 .cart-card-payment-required { padding:10px 12px;border:1px solid rgba(225,25,40,.18);border-radius:12px;background:var(--app-danger-bg);color:var(--app-danger);font-size:12px;line-height:1.45; }
+.cart-khqr-payment { display:grid;gap:8px;padding:12px;border:1px solid var(--app-border);border-radius:14px;background:var(--app-surface-secondary); }
+.cart-khqr-image { width:100%;overflow:hidden;border-radius:10px;background:#fff; }
+.cart-khqr-image img { display:block;width:min(100%,300px);height:auto;margin:0 auto;object-fit:contain; }
+.cart-khqr-timer,.cart-khqr-expired { margin:0;color:var(--app-label-secondary);font-size:12px;text-align:center; }
+.cart-khqr-timer time { color:var(--app-accent);font-variant-numeric:tabular-nums;font-weight:800; }
+.cart-khqr-expired { color:var(--app-danger); }
+.cart-khqr-reopen { min-height:40px;border:1px solid var(--app-border);border-radius:10px;background:var(--app-surface-solid);color:var(--app-accent);font-weight:700;cursor:pointer; }
 .cart-checkout-status { min-height:18px;color:var(--app-danger);font-size:13px; }
 .cart-pay-all { min-height:52px;border:0;border-radius:14px;background:var(--app-accent);color:#fff;font-weight:800;cursor:pointer;box-shadow:0 12px 28px var(--app-accent-surface);transition:.2s ease; }
 .cart-pay-all:hover { filter:brightness(1.08);transform:translateY(-1px); }
