@@ -76,6 +76,26 @@ if (!$conn->set_charset('utf8mb4')) {
     exit('Database service is temporarily unavailable.');
 }
 
+$sessionStorage = strtolower(trim(applicationConfigValue('ECOMMERCE_SESSION_STORAGE') ?? 'files'));
+if (!in_array($sessionStorage, ['files', 'mysql'], true)) {
+    error_log('Invalid PHP session storage configuration.');
+    http_response_code(500);
+    exit('Session service is not configured.');
+}
+
+if ($sessionStorage === 'mysql' && session_status() === PHP_SESSION_NONE) {
+    require_once __DIR__ . '/mysql-session-handler.php';
+    $sessionHandler = new ApplicationMysqliSessionHandler($conn);
+    if (!session_set_save_handler($sessionHandler, true)) {
+        error_log('Could not initialize MySQL-backed PHP sessions.');
+        http_response_code(500);
+        exit('Session service is not configured.');
+    }
+    ini_set('session.gc_maxlifetime', '43200');
+    ini_set('session.gc_probability', '1');
+    ini_set('session.gc_divisor', '100');
+}
+
 if (!function_exists('applicationTableExists')) {
     function applicationTableExists(mysqli $connection, string $table): bool
     {

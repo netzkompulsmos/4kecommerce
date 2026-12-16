@@ -43,6 +43,12 @@ When `APP_ENV` is not `local`, the application refuses missing credentials and t
 
 After applying the base schema and migrations, give the web application a dedicated database account scoped to `ecommerce` with only the required data privileges (`SELECT`, `INSERT`, `UPDATE`, `DELETE`). Schema helpers now skip `CREATE TABLE` for existing tables; missing columns/tables still need to be provisioned by a migration account before deploying the DML-only account.
 
+### Deploying on Vercel
+
+This PHP application can run using Vercel's beta [Container Runtime](https://vercel.com/docs/functions/runtimes/container) and the root `Dockerfile.vercel`. In the Vercel project settings, select the **Container** framework preset and deploy from the repository root. Set `APP_ENV=production`, `ECOMMERCE_SESSION_STORAGE=mysql`, and the `ECOMMERCE_DB_HOST`, `ECOMMERCE_DB_PORT`, `ECOMMERCE_DB_NAME`, `ECOMMERCE_DB_USER`, and `ECOMMERCE_DB_PASSWORD` environment variables in Vercel; never add `.env` or database dumps to the deployment. Before deploying, run `databases/migrations/20261216_001_mysql_sessions.sql` against the existing database. Production PHP sessions are stored in that MySQL database.
+
+The configured MySQL server must accept connections from Vercel. Some shared hosts do not allow remote MySQL access; in that case, move the database to a remotely accessible managed MySQL service before deploying. Vercel container instances do not provide durable shared disk storage, so uploaded files and database backups need external persistent storage. Those features are not ready for production until that storage is configured.
+
 Google OAuth credentials
 Telegram Bot Token
 Email SMTP settings

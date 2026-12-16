@@ -10,6 +10,7 @@ if (!adminStartSession()) {
     http_response_code(500);
     exit('Could not start the admin session.');
 }
+header('Cache-Control: no-store, private');
 
 $action = $_POST['action'] ?? $_GET['action'] ?? 'list';
 $loginError = '';
@@ -358,7 +359,6 @@ if (!adminHasPermission($currentAdmin, 'products')) {
     http_response_code(403);
     exit('You do not have permission to access the admin dashboard.');
 }
-header('Cache-Control: no-store, private');
 if (!in_array($action, ['list', 'add', 'edit', 'delete', 'clear_activity'], true)) {
     $action = 'list';
 }
