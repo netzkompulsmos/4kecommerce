@@ -261,15 +261,36 @@ if (!function_exists('normalizeCustomerPhone')) {
 if (!function_exists('privateReceiptDirectory')) {
     function privateReceiptDirectory(): string
     {
-        $configuredDirectory = getenv('ECOMMERCE_PRIVATE_RECEIPT_DIR');
-        if ($configuredDirectory !== false && trim($configuredDirectory) !== '') {
+        $configuredDirectory = applicationConfigValue('ECOMMERCE_PRIVATE_RECEIPT_DIR');
+        if ($configuredDirectory !== null && trim($configuredDirectory) !== '') {
             return trim($configuredDirectory);
         }
 
         $documentRoot = $_SERVER['DOCUMENT_ROOT'] ?? '';
         $publicDirectory = is_string($documentRoot) && $documentRoot !== '' ? realpath($documentRoot) : false;
         $parentDirectory = $publicDirectory !== false ? dirname($publicDirectory) : sys_get_temp_dir();
-        return $parentDirectory . DIRECTORY_SEPARATOR . 'ecommerce-private-receipts';
+        $privateDirectory = $parentDirectory . DIRECTORY_SEPARATOR . 'ecommerce-private-receipts';
+        if (
+            (is_dir($privateDirectory) && @is_writable($privateDirectory))
+            || (!is_dir($privateDirectory) && (@mkdir($privateDirectory, 0750, true) || is_dir($privateDirectory)))
+        ) {
+            return $privateDirectory;
+        }
+
+        $temporaryDirectory = sys_get_temp_dir();
+        $temporaryPrivateDirectory = rtrim($temporaryDirectory, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . 'ecommerce-private-receipts';
+        if (
+            $temporaryDirectory !== ''
+            && (
+                (is_dir($temporaryPrivateDirectory) && @is_writable($temporaryPrivateDirectory))
+                || (!is_dir($temporaryPrivateDirectory) && (@mkdir($temporaryPrivateDirectory, 0750, true) || is_dir($temporaryPrivateDirectory)))
+            )
+        ) {
+            error_log('Private receipt storage is using the temporary directory; the hosting provider may remove these files.');
+            return $temporaryPrivateDirectory;
+        }
+
+        return $privateDirectory;
     }
 }
 

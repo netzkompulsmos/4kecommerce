@@ -62,7 +62,7 @@ Telegram_bot_token=YOUR_BOT_TOKEN
 Telegram_chat_id=YOUR_CHAT_ID
 ```
 
-Order notifications contain the product name, price, customer name, phone number, location, and uploaded payment receipt (JPG, PNG, WEBP, GIF, HEIC, HEIF, or PDF up to 5 MB). Receipts are forwarded to Telegram and retained outside the public document root for authenticated admin review. Set `ECOMMERCE_PRIVATE_RECEIPT_DIR` to choose another private writable directory; the application rejects paths inside the public document root. Never request or send account passwords or two-factor authentication codes. Keep `.env` private and do not commit it.
+Order notifications contain the product name, price, customer name, phone number, location, and uploaded payment receipt (JPG, PNG, WEBP, GIF, HEIC, HEIF, or PDF up to 5 MB). Receipts are forwarded to Telegram and retained outside the public document root for authenticated admin review. Set `ECOMMERCE_PRIVATE_RECEIPT_DIR` to choose another private writable directory; the application rejects paths inside the public document root. On restricted hosts, receipts may fall back to the system temporary directory, which the provider can clear; configure a private writable directory for durable receipt access. Never request or send account passwords or two-factor authentication codes. Keep `.env` private and do not commit it.
 
 ### Product inventory
 
