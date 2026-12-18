@@ -88,31 +88,9 @@ function restoreReservedProductStock(mysqli $conn, int $productId, string $order
 function readConfigValue(array $keys): ?string
 {
     foreach ($keys as $key) {
-        $value = getenv($key);
-        if ($value !== false && trim($value) !== '') {
+        $value = applicationConfigValue($key);
+        if ($value !== null && trim($value) !== '') {
             return trim($value);
-        }
-    }
-
-    $envFile = dirname(__DIR__) . DIRECTORY_SEPARATOR . '.env';
-    if (!is_readable($envFile)) {
-        return null;
-    }
-
-    $config = [];
-    foreach (file($envFile, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $line) {
-        if (preg_match('/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/', $line, $matches)) {
-            $value = trim($matches[2]);
-            if (strlen($value) >= 2 && (($value[0] === '"' && substr($value, -1) === '"') || ($value[0] === "'" && substr($value, -1) === "'"))) {
-                $value = substr($value, 1, -1);
-            }
-            $config[$matches[1]] = $value;
-        }
-    }
-
-    foreach ($keys as $key) {
-        if (isset($config[$key]) && $config[$key] !== '') {
-            return $config[$key];
         }
     }
 
@@ -267,18 +245,6 @@ $receiptTypes = [
 if (!is_string($receiptMime) || !isset($receiptTypes[$receiptMime])) {
     respond(422, ['success' => false, 'message' => 'ប្រភេទឯកសារមិនត្រឹមត្រូវ។ អនុញ្ញាតតែ JPG, PNG, WEBP, GIF, HEIC ឬ PDF។']);
 }
-if (!function_exists('curl_init') || !class_exists('CURLFile')) {
-    error_log('PHP cURL is required for Telegram order notifications.');
-    respond(500, ['success' => false, 'message' => 'សេវាបញ្ជូន Telegram មិនទាន់អាចប្រើបានទេ។ សូមទាក់ទង Admin។']);
-}
-
-$botToken = readConfigValue(['Telegram_bot_token', 'TELEGRAM_BOT_TOKEN']);
-$chatId = readConfigValue(['Telegram_chat_id', 'TELEGRAM_CHAT_ID']);
-if ($botToken === null || $chatId === null) {
-    error_log('Telegram order notification is missing bot token or chat ID configuration.');
-    respond(503, ['success' => false, 'message' => 'ការជូនដំណឹង Telegram មិនទាន់បានកំណត់ទេ។ សូមទាក់ទង Admin។']);
-}
-
 $orderReference = 'ORD-' . date('ymdHis') . '-' . strtoupper(bin2hex(random_bytes(3)));
 $receiptDirectory = privateReceiptDirectory();
 if (!is_dir($receiptDirectory) && !mkdir($receiptDirectory, 0750, true) && !is_dir($receiptDirectory)) {
@@ -371,46 +337,6 @@ $originalName = basename((string) ($receipt['name'] ?? 'payment-receipt'));
 $safeBaseName = preg_replace('/[^A-Za-z0-9._-]/', '_', pathinfo($originalName, PATHINFO_FILENAME));
 $safeBaseName = is_string($safeBaseName) && $safeBaseName !== '' ? substr($safeBaseName, 0, 100) : 'payment-receipt';
 $safeFileName = $safeBaseName . '.' . $receiptTypes[$receiptMime];
-$curl = curl_init('https://api.telegram.org/bot' . $botToken . '/sendDocument');
-if ($curl === false) {
-    unlink($receiptPath);
-    restoreReservedProductStock($conn, $productId, $orderReference);
-    error_log('Could not initialize Telegram document upload.');
-    respond(500, ['success' => false, 'message' => 'មិនអាចចាប់ផ្តើមការបញ្ជូន Telegram បានទេ។ សូមព្យាយាមម្ដងទៀត។']);
-}
-curl_setopt_array($curl, [
-    CURLOPT_POST => true,
-    CURLOPT_POSTFIELDS => [
-        'chat_id' => $chatId,
-        'document' => new CURLFile($receipt['tmp_name'], $receiptMime, $safeFileName),
-        'caption' => $message,
-    ],
-    CURLOPT_RETURNTRANSFER => true,
-    CURLOPT_CONNECTTIMEOUT => 5,
-    CURLOPT_TIMEOUT => 30,
-    CURLOPT_SSL_VERIFYPEER => true,
-    CURLOPT_SSL_VERIFYHOST => 2
-]);
-$responseBody = curl_exec($curl);
-$curlError = curl_error($curl);
-$httpStatus = (int) curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
-curl_close($curl);
-
-if ($responseBody === false) {
-    unlink($receiptPath);
-    restoreReservedProductStock($conn, $productId, $orderReference);
-    error_log('Telegram order notification request failed: ' . $curlError);
-    respond(502, ['success' => false, 'message' => 'មិនអាចភ្ជាប់ទៅ Telegram បានទេ។ សូមព្យាយាមម្តងទៀត។']);
-}
-
-$telegramResponse = json_decode($responseBody, true);
-if ($httpStatus < 200 || $httpStatus >= 300 || !is_array($telegramResponse) || ($telegramResponse['ok'] ?? false) !== true) {
-    unlink($receiptPath);
-    restoreReservedProductStock($conn, $productId, $orderReference);
-    error_log('Telegram rejected an order notification (HTTP ' . $httpStatus . ').');
-    respond(502, ['success' => false, 'message' => 'Telegram មិនអាចទទួលព័ត៌មានបានទេ។ សូមព្យាយាមម្តងទៀត។']);
-}
-
 $saleStatement = $conn->prepare("INSERT INTO sales_orders (account_id, product_id, product_name, customer_name, phone_number, phone_normalized, location, quantity, unit_price, unit_cost, order_reference, payment_method, status, payment_status, receipt_filename, receipt_mime, inventory_reserved, coupon_id, coupon_code, discount_amount) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, 'online', 'Pending', 'pending', ?, ?, 1, ?, ?, ?)");
 if (!$saleStatement) {
     unlink($receiptPath);
@@ -545,5 +471,67 @@ if ($stockBefore > (int) $lockedProduct['low_stock_threshold'] && $stockAfter <=
     }
 }
 
-unset($_SESSION['order_csrf_token']);
-respond(200, ['success' => true, 'message' => 'បានបញ្ជូនការបញ្ជាទិញ ' . $orderReference . ' ទៅ Telegram រួចរាល់។ ការទូទាត់កំពុងរង់ចាំការផ្ទៀងផ្ទាត់។']);
+$telegramSent = false;
+$relayUrl = readConfigValue(['TELEGRAM_RELAY_URL']);
+$relaySecret = readConfigValue(['TELEGRAM_RELAY_SECRET']);
+
+if (
+    $relayUrl !== null
+    && $relaySecret !== null
+    && function_exists('curl_init')
+    && class_exists('CURLFile')
+    && is_file($receiptPath)
+) {
+    $relayCurl = curl_init(rtrim($relayUrl, '/') . '/send-order');
+
+    if ($relayCurl !== false) {
+        curl_setopt_array($relayCurl, [
+            CURLOPT_POST => true,
+            CURLOPT_POSTFIELDS => [
+                'caption' => $message,
+                'document' => new CURLFile($receiptPath, $receiptMime, $safeFileName),
+            ],
+            CURLOPT_HTTPHEADER => [
+                'Authorization: Bearer ' . $relaySecret,
+            ],
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_CONNECTTIMEOUT => 5,
+            CURLOPT_TIMEOUT => 15,
+            CURLOPT_SSL_VERIFYPEER => true,
+            CURLOPT_SSL_VERIFYHOST => 2,
+        ]);
+
+        $relayResponse = curl_exec($relayCurl);
+        $relayError = curl_error($relayCurl);
+        $relayHttpStatus = (int) curl_getinfo($relayCurl, CURLINFO_RESPONSE_CODE);
+        curl_close($relayCurl);
+
+        if ($relayResponse !== false) {
+            $relayData = json_decode($relayResponse, true);
+            $telegramSent = $relayHttpStatus >= 200
+                && $relayHttpStatus < 300
+                && is_array($relayData)
+                && ($relayData['success'] ?? false) === true;
+        } else {
+            error_log('Telegram relay request failed for order ' . $orderReference . ': ' . $relayError);
+        }
+
+        if (!$telegramSent && $relayResponse !== false) {
+            error_log('Telegram relay rejected order ' . $orderReference . ' (HTTP ' . $relayHttpStatus . ').');
+        }
+    } else {
+        error_log('Could not initialize Telegram relay for order ' . $orderReference . '.');
+    }
+} else {
+    error_log('Telegram relay configuration, cURL, or receipt file unavailable for order ' . $orderReference . '.');
+}
+
+$message = 'ការបញ្ជាទិញ ' . $orderReference . ' បានរក្សាទុកជោគជ័យ។ ការទូទាត់កំពុងរង់ចាំការផ្ទៀងផ្ទាត់។';
+if (!$telegramSent) {
+    $message .= ' ការជូនដំណឹង Telegram មិនទាន់ផ្ញើបានទេ ប៉ុន្តែ Order របស់អ្នកត្រូវបានរក្សាទុករួចហើយ។';
+}
+respond(200, [
+    'success' => true,
+    'telegram_sent' => $telegramSent,
+    'message' => $message,
+]);

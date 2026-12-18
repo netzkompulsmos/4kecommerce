@@ -105,6 +105,17 @@
         if (!action) resumePendingCardCheckout(payload.resume_checkout);
     }
 
+    async function readCheckoutResponse(response) {
+        const body = await response.text();
+        try {
+            return JSON.parse(body);
+        } catch {
+            throw new Error(
+                `Checkout returned no valid JSON (HTTP ${response.status}). Check your orders before retrying to avoid a duplicate.`
+            );
+        }
+    }
+
     function resumePendingCardCheckout(pendingCheckout) {
         if (resumeCheckoutHandled) return;
         const resumeUrl = new URL(window.location.href);
@@ -332,6 +343,7 @@
         }
 
         let successCount = 0;
+        let telegramWarningCount = 0;
         try {
             for (const item of cartState.items) {
                 const formData = new FormData();
@@ -348,12 +360,15 @@
                     credentials: 'same-origin',
                     body: formData
                 });
-                const payload = await response.json();
+                const payload = await readCheckoutResponse(response);
                 if (!response.ok || !payload.success) throw new Error(payload.message || `Could not pay for ${item.name}.`);
                 successCount++;
+                if (payload.telegram_sent === false) telegramWarningCount++;
             }
             await cartRequest('clear');
-            statusElement.textContent = `Payment submitted for ${successCount} items.`;
+            statusElement.textContent = telegramWarningCount
+                ? `Payment submitted for ${successCount} items. ${telegramWarningCount} Telegram notification(s) could not be sent; your orders were saved.`
+                : `Payment submitted for ${successCount} items.`;
             form.reset();
         } catch (error) {
             statusElement.textContent = error.message;
