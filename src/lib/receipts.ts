@@ -1,11 +1,15 @@
+import os from 'os';
 import path from 'path';
 import fs from 'fs/promises';
 
 export function getPrivateReceiptDir(): string {
-  return (
-    process.env.ECOMMERCE_RECEIPT_DIR ||
-    path.join(process.cwd(), '..', 'ecommerce-private-receipts')
-  );
+  if (process.env.ECOMMERCE_RECEIPT_DIR) {
+    return process.env.ECOMMERCE_RECEIPT_DIR;
+  }
+  if (process.env.VERCEL === '1') {
+    return path.join(os.tmpdir(), 'ecommerce-private-receipts');
+  }
+  return path.join(process.cwd(), '..', 'ecommerce-private-receipts');
 }
 
 export async function ensurePrivateReceiptDir(): Promise<string> {

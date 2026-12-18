@@ -444,8 +444,9 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     await conn.rollback();
     console.error('POST /api/orders error:', error);
+    const detail = error instanceof Error ? error.message : 'Failed to place order';
     return NextResponse.json(
-      { ok: false, error: 'Failed to place order' },
+      { ok: false, error: `Failed to place order: ${detail}` },
       { status: 500 }
     );
   } finally {
