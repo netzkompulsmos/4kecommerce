@@ -6,8 +6,10 @@ declare global {
 }
 
 function createPool(): mysql.Pool {
-  const appEnv = (process.env.APP_ENV || 'local').trim().toLowerCase();
-  const isLocal = appEnv === 'local';
+  const appEnv = (process.env.APP_ENV || '').trim().toLowerCase();
+  const isVercel = process.env.VERCEL === '1';
+  const isLocal =
+    appEnv === 'local' || (!appEnv && !isVercel && process.env.NODE_ENV !== 'production');
 
   const host =
     process.env.ECOMMERCE_DB_HOST ||
@@ -31,6 +33,10 @@ function createPool(): mysql.Pool {
       3306
   );
 
+  const useSsl =
+    process.env.ECOMMERCE_DB_SSL === 'true' ||
+    (host !== 'localhost' && host !== '127.0.0.1');
+
   return mysql.createPool({
     host,
     user,
@@ -41,6 +47,7 @@ function createPool(): mysql.Pool {
     waitForConnections: true,
     connectionLimit: 10,
     queueLimit: 0,
+    ...(useSsl ? { ssl: { rejectUnauthorized: false } } : {}),
   });
 }
 
