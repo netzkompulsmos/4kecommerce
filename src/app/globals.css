@@ -1,0 +1,47 @@
+@import "tailwindcss";
+
+:root {
+  --app-bg: #f5f5f7;
+  --app-surface: rgba(255, 255, 255, 0.82);
+  --app-surface-solid: #ffffff;
+  --app-border: rgba(0, 0, 0, 0.08);
+  --app-label-primary: #1d1d1f;
+  --app-label-secondary: #6e6e73;
+  --app-accent: #0071e3;
+  --app-action-bg: #1d1d1f;
+  --app-action-fg: #ffffff;
+  --app-success: #34c759;
+  --app-danger: #ff3b30;
+  --app-khqr-red: #e11928;
+}
+
+[data-theme="dark"] {
+  --app-bg: #000000;
+  --app-surface: rgba(28, 28, 30, 0.78);
+  --app-surface-solid: #1c1c1e;
+  --app-border: rgba(255, 255, 255, 0.12);
+  --app-label-primary: #f5f5f7;
+  --app-label-secondary: #a1a1a6;
+  --app-accent: #2997ff;
+  --app-action-bg: #f5f5f7;
+  --app-action-fg: #1d1d1f;
+}
+
+body {
+  background-color: var(--app-bg);
+  color: var(--app-label-primary);
+  font-family: var(--font-outfit), var(--font-kantumruy), ui-sans-serif, system-ui, sans-serif;
+  transition: background-color 0.25s ease, color 0.25s ease;
+}
+
+.liquid-glass {
+  background: var(--app-surface);
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  border: 1px solid var(--app-border);
+}
+
+.surface-card {
+  background-color: var(--app-surface-solid);
+  border: 1px solid var(--app-border);
+}
