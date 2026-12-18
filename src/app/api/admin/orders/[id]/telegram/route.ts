@@ -43,7 +43,12 @@ export async function POST(
 
     let receiptBuffer: Buffer | undefined;
     let receiptNameForTg: string | undefined;
-    if (order.receipt_filename) {
+    if (order.receipt_data) {
+      receiptBuffer = Buffer.from(String(order.receipt_data), 'base64');
+      receiptNameForTg = order.receipt_filename
+        ? path.basename(String(order.receipt_filename))
+        : `receipt_${orderId}.jpg`;
+    } else if (order.receipt_filename) {
       const stored = String(order.receipt_filename);
       receiptNameForTg = path.basename(stored);
       try {

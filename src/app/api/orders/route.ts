@@ -187,6 +187,7 @@ export async function POST(request: NextRequest) {
 
     let receiptFilename: string | null = null;
     let receiptMime: string | null = null;
+    let receiptData: string | null = null;
     let receiptBuffer: Buffer | undefined;
 
     if (receiptFile && receiptFile.size > 0) {
@@ -216,6 +217,9 @@ export async function POST(request: NextRequest) {
         folder: 'receipts',
       });
       receiptFilename = uploaded.storedAs;
+      if (!/^https?:\/\//i.test(receiptFilename)) {
+        receiptData = receiptBuffer.toString('base64');
+      }
     }
 
     const phoneNormalized = normalizePhone(phoneNumber);
@@ -361,8 +365,8 @@ export async function POST(request: NextRequest) {
         `INSERT INTO sales_orders
          (product_id, account_id, product_name, customer_name, phone_number, phone_normalized, location,
           quantity, unit_price, unit_cost, order_reference, payment_method, status, payment_status,
-          receipt_filename, receipt_mime, inventory_reserved, coupon_id, coupon_code, discount_amount)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', 'pending', ?, ?, 1, ?, ?, ?)`,
+          receipt_filename, receipt_mime, receipt_data, inventory_reserved, coupon_id, coupon_code, discount_amount)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', 'pending', ?, ?, ?, 1, ?, ?, ?)`,
         [
           item.id,
           accountId,
@@ -378,6 +382,7 @@ export async function POST(request: NextRequest) {
           paymentMethod,
           receiptFilename,
           receiptMime,
+          receiptData,
           couponId,
           couponId ? couponCode : null,
           itemDiscount,

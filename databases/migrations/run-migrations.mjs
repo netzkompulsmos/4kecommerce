@@ -58,6 +58,7 @@ async function main() {
   await ensureColumn(conn, 'account_sessions', 'ip_address', 'ALTER TABLE account_sessions ADD COLUMN ip_address VARCHAR(45) NULL DEFAULT NULL AFTER session_token');
   await ensureColumn(conn, 'account_sessions', 'user_agent', "ALTER TABLE account_sessions ADD COLUMN user_agent VARCHAR(255) NOT NULL DEFAULT '' AFTER ip_address");
   await ensureColumn(conn, 'account_sessions', 'last_seen_at', 'ALTER TABLE account_sessions ADD COLUMN last_seen_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP');
+  await ensureColumn(conn, 'sales_orders', 'receipt_data', 'ALTER TABLE sales_orders ADD COLUMN receipt_data MEDIUMTEXT NULL DEFAULT NULL');
 
   await conn.end();
   console.log('Migrations complete.');

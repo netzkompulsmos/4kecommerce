@@ -6,7 +6,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "db:migrate": "node databases/migrations/run-migrations.mjs"
+    "db:migrate": "node databases/migrations/run-migrations.mjs",
+    "db:sync-cloud": "node databases/migrations/sync-to-cloud.mjs"
   },
   "dependencies": {
     "@stripe/stripe-js": "^10.5.1",

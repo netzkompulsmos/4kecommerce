@@ -246,7 +246,9 @@ export async function PATCH(
           Number(order.discount_amount || 0)
       );
       let receiptBuffer: Buffer | undefined;
-      if (order.receipt_filename) {
+      if (order.receipt_data) {
+        receiptBuffer = Buffer.from(String(order.receipt_data), 'base64');
+      } else if (order.receipt_filename) {
         const stored = String(order.receipt_filename);
         try {
           if (/^https?:\/\//i.test(stored)) {

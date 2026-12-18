@@ -21,18 +21,30 @@ export async function GET(
   try {
     const { id } = await context.params;
     const rows = await query<RowDataPacket[]>(
-      'SELECT receipt_filename, receipt_mime FROM sales_orders WHERE id = ? LIMIT 1',
+      'SELECT receipt_filename, receipt_mime, receipt_data FROM sales_orders WHERE id = ? LIMIT 1',
       [Number(id)]
     );
-    if (rows.length === 0 || !rows[0].receipt_filename) {
+    if (rows.length === 0 || (!rows[0].receipt_filename && !rows[0].receipt_data)) {
       return NextResponse.json(
         { ok: false, error: 'Receipt not found' },
         { status: 404 }
       );
     }
 
-    const stored = String(rows[0].receipt_filename);
     const mime = String(rows[0].receipt_mime || 'application/octet-stream');
+
+    if (rows[0].receipt_data) {
+      const buf = Buffer.from(String(rows[0].receipt_data), 'base64');
+      return new NextResponse(buf, {
+        headers: {
+          'Content-Type': mime,
+          'Content-Disposition': 'inline',
+          'X-Content-Type-Options': 'nosniff',
+        },
+      });
+    }
+
+    const stored = String(rows[0].receipt_filename);
 
     if (/^https?:\/\//i.test(stored)) {
       const remoteRes = await fetch(stored);
