@@ -32,12 +32,16 @@ async function main() {
   const appEnv = (env.APP_ENV || process.env.APP_ENV || 'local').toLowerCase();
   const isLocal = appEnv === 'local';
 
+  const host = env.ECOMMERCE_DB_HOST || (isLocal ? 'localhost' : env.DB_HOST) || 'localhost';
+  const useSsl = env.ECOMMERCE_DB_SSL === 'true' || (host !== 'localhost' && host !== '127.0.0.1');
+
   const conn = await mysql.createConnection({
-    host: env.ECOMMERCE_DB_HOST || (isLocal ? 'localhost' : env.DB_HOST) || 'localhost',
+    host,
     user: env.ECOMMERCE_DB_USER || (isLocal ? 'root' : env.DB_USER) || 'root',
     password: env.ECOMMERCE_DB_PASSWORD ?? (isLocal ? '' : env.DB_PASS) ?? '',
     database: env.ECOMMERCE_DB_NAME || (isLocal ? 'ecommerce' : env.DB_NAME) || 'ecommerce',
     port: Number(env.ECOMMERCE_DB_PORT || (isLocal ? 3306 : env.DB_PORT) || 3306),
+    ...(useSsl ? { ssl: { rejectUnauthorized: false } } : {}),
   });
 
   console.log('Running Node.js MySQL migrations...');
