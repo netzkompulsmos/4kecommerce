@@ -6,6 +6,8 @@ import { uploadAsset } from '@/lib/storage';
 import { sendOrderToTelegram } from '@/lib/telegram';
 import type { ResultSetHeader, RowDataPacket } from 'mysql2';
 
+export const dynamic = 'force-dynamic';
+
 function normalizePhone(phone: string): string {
   return phone.replace(/[^0-9+]/g, '');
 }
@@ -87,7 +89,13 @@ export async function GET(request: NextRequest) {
 
     if (admin && !phone && !ref) {
       const rows = await query<RowDataPacket[]>(
-        `SELECT * FROM sales_orders ORDER BY created_at DESC LIMIT 200`
+        `SELECT id, account_id, product_id, product_name, customer_name, phone_number, location,
+                quantity, unit_price, order_reference, payment_method, status, payment_status,
+                receipt_filename, receipt_mime, discount_amount, created_at,
+                CASE WHEN receipt_data IS NOT NULL THEN 1 ELSE 0 END AS has_receipt_data
+         FROM sales_orders
+         ORDER BY id DESC
+         LIMIT 200`
       );
       return NextResponse.json({ ok: true, orders: rows });
     }

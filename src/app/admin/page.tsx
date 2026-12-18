@@ -60,6 +60,7 @@ interface AdminOrder {
   payment_status: string;
   receipt_filename: string | null;
   receipt_mime: string | null;
+  has_receipt_data?: number;
   created_at: string;
 }
 
@@ -164,11 +165,11 @@ export default function AdminPage() {
 
   const loadData = useCallback(async () => {
     const [dashRes, prodRes, ordRes, msgRes, notifRes] = await Promise.all([
-      fetch('/api/admin/dashboard').then((r) => r.json()),
-      fetch('/api/products').then((r) => r.json()),
-      fetch('/api/orders').then((r) => r.json()),
-      fetch('/api/messages').then((r) => r.json()),
-      fetch('/api/notifications?role=admin').then((r) => r.json()),
+      fetch('/api/admin/dashboard', { cache: 'no-store' }).then((r) => r.json()),
+      fetch('/api/products', { cache: 'no-store' }).then((r) => r.json()),
+      fetch('/api/orders', { cache: 'no-store' }).then((r) => r.json()),
+      fetch('/api/messages', { cache: 'no-store' }).then((r) => r.json()),
+      fetch('/api/notifications?role=admin', { cache: 'no-store' }).then((r) => r.json()),
     ]);
     if (dashRes.ok) {
       setKpis(dashRes.kpis);
@@ -860,13 +861,22 @@ export default function AdminPage() {
         {/* Orders */}
         {section === 'orders' && (
           <div className="space-y-4">
-            <input
-              type="text"
-              placeholder="Search orders by ref, customer name, or phone..."
-              value={orderSearch}
-              onChange={(e) => setOrderSearch(e.target.value)}
-              className="surface-card w-full max-w-md rounded-full px-4 py-2 text-sm"
-            />
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <input
+                type="text"
+                placeholder="Search orders by ref, customer name, or phone..."
+                value={orderSearch}
+                onChange={(e) => setOrderSearch(e.target.value)}
+                className="surface-card w-full max-w-md rounded-full px-4 py-2 text-sm"
+              />
+              <button
+                type="button"
+                onClick={() => void loadData()}
+                className="rounded-full bg-[#0071e3] px-4 py-2 text-xs font-semibold text-white hover:opacity-90"
+              >
+                ↻ Refresh Orders
+              </button>
+            </div>
 
             <div className="surface-card overflow-x-auto rounded-3xl">
               <table className="w-full text-left text-xs">
@@ -876,6 +886,7 @@ export default function AdminPage() {
                     <th className="px-4 py-3">Customer</th>
                     <th className="px-4 py-3">Item</th>
                     <th className="px-4 py-3">Total</th>
+                    <th className="px-4 py-3">Ordered At</th>
                     <th className="px-4 py-3">Payment</th>
                     <th className="px-4 py-3">Status</th>
                     <th className="px-4 py-3 text-right">Details</th>
@@ -900,6 +911,9 @@ export default function AdminPage() {
                           Number(o.unit_price) * o.quantity -
                           Number(o.discount_amount || 0)
                         ).toFixed(2)}
+                      </td>
+                      <td className="px-4 py-2.5 whitespace-nowrap opacity-70">
+                        {new Date(o.created_at).toLocaleString()}
                       </td>
                       <td className="px-4 py-2.5">
                         <span className="rounded-full bg-black/5 px-2 py-0.5 font-semibold">
@@ -1063,9 +1077,13 @@ export default function AdminPage() {
                 <b>Status:</b> {selectedOrder.status} • <b>Payment:</b>{' '}
                 {selectedOrder.payment_status}
               </p>
+              <p>
+                <b>Ordered At:</b>{' '}
+                {new Date(selectedOrder.created_at).toLocaleString()}
+              </p>
             </div>
 
-            {selectedOrder.receipt_filename && (
+            {(selectedOrder.receipt_filename || selectedOrder.has_receipt_data) && (
               <div className="mt-4 space-y-2">
                 <div className="flex items-center justify-between">
                   <p className="text-xs font-bold uppercase opacity-65">
@@ -1081,7 +1099,7 @@ export default function AdminPage() {
                   </a>
                 </div>
                 {selectedOrder.receipt_mime === 'application/pdf' ||
-                selectedOrder.receipt_filename.toLowerCase().endsWith('.pdf') ? (
+                (selectedOrder.receipt_filename || '').toLowerCase().endsWith('.pdf') ? (
                   <iframe
                     src={`/api/admin/receipt/${selectedOrder.id}`}
                     title="Receipt PDF Preview"
